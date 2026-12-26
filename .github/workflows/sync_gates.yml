@@ -1,1 +1,58 @@
+name: Sync Dual Gates (Polygon -> Neon -> Web App)
 
+on:
+  schedule:
+    - cron: '30 3 * * 2-6'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '執行模式（首次先跑 import_legacy，再跑 backfill_1y，平時用 daily_sync）'
+        required: true
+        default: 'daily_sync'
+        type: choice
+        options:
+          - daily_sync
+          - import_legacy
+          - backfill_1y
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run selected workflow
+        env:
+          POLYGON_API_KEY: ${{ secrets.POLYGON_API_KEY }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          RUN_MODE: ${{ inputs.mode || 'daily_sync' }}
+        run: |
+          if [ "$RUN_MODE" = "import_legacy" ]; then
+            python import_legacy_to_neon.py --json dashboard_data.json
+          elif [ "$RUN_MODE" = "backfill_1y" ]; then
+            python sync_polygon_to_neon.py --refresh-tickers --backfill-days 370 --sleep 12.5
+            python export_dashboard_json.py --output dashboard_data.json
+          else
+            python sync_polygon_to_neon.py
+            python export_dashboard_json.py --output dashboard_data.json
+          fi
+
+      - name: Commit updated dashboard_data.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add dashboard_data.json
+          git diff --staged --quiet || git commit -m "chore: update Neon dual-gate data"
+          git push
