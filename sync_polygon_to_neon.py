@@ -18,7 +18,7 @@ POLYGON_BASE = "https://api.polygon.io"
 
 
 # =============================================================================
-# 1. 初始化 Neon 資料表（日線暫存表、雙閘結果表、分析 View）
+# 1. 初始化與自動升級 Neon 資料表（改用 DOUBLE PRECISION 徹底避免價格溢位）
 # =============================================================================
 def init_db(conn: psycopg.Connection):
     with conn.cursor() as cur:
@@ -34,15 +34,22 @@ def init_db(conn: psycopg.Connection):
             CREATE TABLE IF NOT EXISTS daily_bars (
                 trade_date DATE NOT NULL,
                 symbol VARCHAR(16) NOT NULL,
-                open NUMERIC(12, 4),
-                high NUMERIC(12, 4),
-                low NUMERIC(12, 4),
-                close NUMERIC(12, 4) NOT NULL,
+                open DOUBLE PRECISION,
+                high DOUBLE PRECISION,
+                low DOUBLE PRECISION,
+                close DOUBLE PRECISION NOT NULL,
                 volume BIGINT NOT NULL,
                 PRIMARY KEY (trade_date, symbol)
             );
             CREATE INDEX IF NOT EXISTS idx_daily_bars_symbol_date
                 ON daily_bars (symbol, trade_date DESC);
+
+            -- 自動將舊版 NUMERIC(12, 4) 升級為 DOUBLE PRECISION，避免極端合股還原價溢位
+            ALTER TABLE daily_bars
+                ALTER COLUMN open TYPE DOUBLE PRECISION,
+                ALTER COLUMN high TYPE DOUBLE PRECISION,
+                ALTER COLUMN low TYPE DOUBLE PRECISION,
+                ALTER COLUMN close TYPE DOUBLE PRECISION;
 
             CREATE TABLE IF NOT EXISTS gate1_breadth (
                 trade_date DATE PRIMARY KEY,
@@ -70,6 +77,29 @@ def init_db(conn: psycopg.Connection):
 
 
 # =============================================================================
+# 共用 HTTP 請求（內建 429 速率限制與逾時自動重試）
+# =============================================================================
+def polygon_get(url: str, params: dict, max_retries: int = 5) -> dict:
+    for attempt in range(1, max_retries + 1):
+        try:
+            resp = requests.get(url, params=params, timeout=45)
+            if resp.status_code == 429:
+                wait_sec = 15 * attempt
+                print(f"  觸發 Polygon 速率限制 (429)，等待 {wait_sec} 秒後重試（第 {attempt}/{max_retries} 次）...")
+                time.sleep(wait_sec)
+                continue
+            resp.raise_for_status()
+            return resp.json()
+        except requests.RequestException as e:
+            if attempt == max_retries:
+                raise
+            wait_sec = 10 * attempt
+            print(f"  請求異常 ({e})，等待 {wait_sec} 秒後重試（第 {attempt}/{max_retries} 次）...")
+            time.sleep(wait_sec)
+    raise RuntimeError("Polygon API 重試次數已達上限")
+
+
+# =============================================================================
 # 2. 同步全美股普通股 (Common Stock) 清單（排除 ETF、權證、優先股）
 # =============================================================================
 def sync_common_stocks(conn: psycopg.Connection, rate_limit_sleep: float = 0.0) -> set:
@@ -85,9 +115,7 @@ def sync_common_stocks(conn: psycopg.Connection, rate_limit_sleep: float = 0.0) 
 
     rows = []
     while url:
-        resp = requests.get(url, params=params, timeout=30)
-        resp.raise_for_status()
-        data = resp.json()
+        data = polygon_get(url, params)
         for item in data.get("results", []):
             sym = item.get("ticker")
             if sym and len(sym) <= 16:
@@ -121,6 +149,12 @@ def get_cached_common_stocks(conn: psycopg.Connection) -> set:
         return {row[0] for row in cur.fetchall()}
 
 
+def get_existing_bar_dates(conn: psycopg.Connection) -> set:
+    with conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT trade_date::TEXT FROM daily_bars;")
+        return {row[0] for row in cur.fetchall()}
+
+
 # =============================================================================
 # 3. 抓取單日全市場 Grouped Daily Bars 並寫入 Neon
 # =============================================================================
@@ -128,12 +162,7 @@ def fetch_and_store_grouped_daily(conn: psycopg.Connection, target_date: str, cs
     url = f"{POLYGON_BASE}/v2/aggs/grouped/locale/us/market/stocks/{target_date}"
     params = {"adjusted": "true", "include_otc": "false", "apiKey": POLYGON_API_KEY}
 
-    resp = requests.get(url, params=params, timeout=45)
-    if resp.status_code == 429:
-        raise RuntimeError("觸發 Polygon API 速率限制 (429)，請調高 --sleep 參數。")
-    resp.raise_for_status()
-    payload = resp.json()
-
+    payload = polygon_get(url, params)
     results = payload.get("results", [])
     if not results:
         return 0
@@ -150,10 +179,10 @@ def fetch_and_store_grouped_daily(conn: psycopg.Connection, target_date: str, cs
         rows.append((
             target_date,
             sym,
-            bar.get("o", c),
-            bar.get("h", c),
-            bar.get("l", c),
-            c,
+            float(bar.get("o", c)),
+            float(bar.get("h", c)),
+            float(bar.get("l", c)),
+            float(c),
             int(v),
         ))
 
@@ -329,18 +358,22 @@ def main():
             cs_symbols = sync_common_stocks(conn, rate_limit_sleep=args.sleep)
 
         if args.backfill_days > 0:
+            existing_dates = get_existing_bar_dates(conn)
             end_dt = datetime.strptime(args.date, "%Y-%m-%d").date()
             start_dt = end_dt - timedelta(days=args.backfill_days)
             cur_dt = start_dt
-            print(f"開始補齊 {start_dt} 至 {end_dt} 的日線數據...")
+            print(f"開始補齊 {start_dt} 至 {end_dt} 的日線數據（已存在 {len(existing_dates)} 個交易日將自動跳過）...")
             while cur_dt <= end_dt:
                 if cur_dt.weekday() < 5:
                     d_str = cur_dt.isoformat()
-                    count = fetch_and_store_grouped_daily(conn, d_str, cs_symbols)
-                    if count > 0:
-                        print(f"  {d_str}: 已寫入 {count:,} 隻普通股")
-                    if args.sleep > 0:
-                        time.sleep(args.sleep)
+                    if d_str in existing_dates:
+                        print(f"  {d_str}: 已存在於 Neon，跳過")
+                    else:
+                        count = fetch_and_store_grouped_daily(conn, d_str, cs_symbols)
+                        if count > 0:
+                            print(f"  {d_str}: 已寫入 {count:,} 隻普通股")
+                        if args.sleep > 0:
+                            time.sleep(args.sleep)
                 cur_dt += timedelta(days=1)
             calculate_and_save_gates(conn, args.date)
         else:
