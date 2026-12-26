@@ -1,0 +1,1389 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Protection Gateway — Neon 雙閘自動監測系統</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang HK', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .panel {
+      background-color: #0f172a;
+      border: 1px solid #1e293b;
+    }
+    .drop-active {
+      border-color: #38bdf8 !important;
+      background-color: rgba(56, 189, 248, 0.08) !important;
+    }
+    input[type="range"] { accent-color: #f59e0b; }
+    .range-active {
+      background-color: #1e293b;
+      color: #f8fafc;
+      border-color: #38bdf8 !important;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden max-w-sm rounded-xl border border-slate-700 bg-slate-900/95 px-4 py-3 text-sm shadow-2xl backdrop-blur">
+    <div class="flex items-center gap-2.5">
+      <span id="toastIcon" class="text-base text-sky-400">●</span>
+      <span id="toastText" class="text-slate-100"></span>
+    </div>
+  </div>
+
+  <!-- Main Wrapper -->
+  <div class="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
+    <!-- Top Unified Header -->
+    <header class="mb-5 flex flex-col gap-4 border-b border-slate-800 pb-5 sm:flex-row sm:items-center sm:justify-between">
+      <div class="flex items-center gap-3">
+        <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-sky-600 shadow-lg shadow-emerald-950/50">
+          <i data-lucide="shield-check" class="h-6 w-6 text-white"></i>
+        </div>
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-xl font-bold tracking-tight text-white sm:text-2xl">Protection Gateway</h1>
+            <span id="syncStatusPill" class="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-xs font-semibold text-sky-300">
+              <span id="syncStatusDot" class="h-2 w-2 rounded-full bg-sky-400"></span>
+              <span id="syncStatusText">連線 Neon JSON 中…</span>
+            </span>
+          </div>
+          <p id="headerSubtitle" class="mt-0.5 text-xs text-slate-400">
+            第一道閘：全美股普通股寬度（5日平滑＋2日確認）｜ 第二道閘：強勢股相對表現（P15 警戒 / P05 落閘）
+          </p>
+        </div>
+      </div>
+
+      <!-- Primary Gate Switcher & Refresh -->
+      <div class="flex shrink-0 flex-wrap items-center gap-2">
+        <label for="unifiedJsonInput" title="離線測試：手動載入 dashboard_data.json" class="cursor-pointer inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white">
+          <i data-lucide="upload" class="h-3.5 w-3.5"></i>
+          載入 JSON
+        </label>
+        <input id="unifiedJsonInput" type="file" accept=".json,.csv" class="hidden" />
+        <button id="btnRefreshData" type="button" title="重新從 ./dashboard_data.json 拉取 Neon 最新雙閘數據" class="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 hover:text-white">
+          <i id="refreshIcon" data-lucide="refresh-cw" class="h-3.5 w-3.5"></i>
+          <span id="refreshText">更新數據</span>
+        </button>
+        <div class="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 p-1">
+          <button id="navGate1" type="button" class="rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition">
+            第一道閘：市場寬度
+          </button>
+          <button id="navGate2" type="button" class="rounded-lg border border-transparent px-3.5 py-2 text-xs font-semibold text-slate-400 transition hover:bg-slate-800 hover:text-white">
+            第二道閘：強勢股表現
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Persistent Dual-Gate Combined Status HUD -->
+    <section class="mb-6 grid gap-3 sm:grid-cols-3">
+      <div id="hudCombined" class="flex items-center justify-between rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
+        <div>
+          <div class="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+            <span>雙閘綜合狀態</span>
+            <span id="hudSyncTime" class="font-normal normal-case text-slate-400 tabular-nums"></span>
+          </div>
+          <div id="hudCombinedText" class="mt-0.5 text-base font-extrabold text-emerald-300">雙閘全開</div>
+          <div id="hudExposureHint" class="mt-0.5 text-[11px] text-slate-300/90">建議倉位上限：100%（正常執行策略）</div>
+        </div>
+        <span id="hudCombinedDot" class="h-3.5 w-3.5 shrink-0 rounded-full bg-emerald-400 shadow-lg"></span>
+      </div>
+
+      <button id="hudGate1Btn" type="button" class="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3 text-left transition hover:border-slate-600">
+        <div>
+          <div class="text-[11px] text-slate-400">第一道閘（MBG Ratio / 5日均線）</div>
+          <div class="mt-0.5 flex items-baseline gap-2">
+            <span id="hudG1Val" class="tabular-nums text-base font-bold text-emerald-400">—</span>
+            <span id="hudG1Ma" class="tabular-nums text-[11px] text-sky-300/90"></span>
+            <span id="hudG1Date" class="text-[11px] text-slate-500 tabular-nums">--</span>
+          </div>
+        </div>
+        <span id="hudG1Badge" class="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">正常</span>
+      </button>
+
+      <button id="hudGate2Btn" type="button" class="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/80 px-4 py-3 text-left transition hover:border-slate-600">
+        <div>
+          <div class="text-[11px] text-slate-400">第二道閘（強勢股 − 全部 1M 中位數）</div>
+          <div class="mt-0.5 flex items-baseline gap-2">
+            <span id="hudG2Val" class="tabular-nums text-base font-bold text-sky-300">—</span>
+            <span id="hudG2Pct" class="tabular-nums text-[11px] text-amber-300/90"></span>
+            <span id="hudG2Date" class="text-[11px] text-slate-500 tabular-nums">--</span>
+          </div>
+        </div>
+        <span id="hudG2Badge" class="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">開閘</span>
+      </button>
+    </section>
+
+    <!-- ========================================================== -->
+    <!-- GATE 1 PANEL: Market Breadth (Neon / Polygon / Manual)     -->
+    <!-- ========================================================== -->
+    <main id="panelGate1">
+      <div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 class="text-lg font-bold text-white">第一道閘：市場寬度監測（MBG Ratio）</h2>
+          <p id="g1LastUpdateText" class="mt-0.5 text-xs text-slate-400">數據來源：Neon Postgres（全美股普通股，排除 ETF）</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <a href="https://www.barchart.com/stocks/highs-lows/summary" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-sky-300 transition hover:bg-slate-800 hover:text-sky-200">
+            <i data-lucide="external-link" class="h-4 w-4"></i>
+            Barchart 覆核
+          </a>
+          <button id="btnManualModal" type="button" class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-500">
+            <i data-lucide="plus-circle" class="h-4 w-4"></i>
+            手動補錄今日
+          </button>
+        </div>
+      </div>
+
+      <!-- Alert Status Strip -->
+      <div id="gateBanner" class="mb-5 flex flex-col gap-2 rounded-2xl border border-slate-800 bg-slate-900/70 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <div class="flex items-center gap-2.5">
+          <span id="gateDot" class="h-3 w-3 rounded-full bg-slate-500"></span>
+          <span id="gateHeadline" class="text-sm font-semibold text-slate-200">正在載入第一道閘數據…</span>
+        </div>
+        <div class="flex items-center gap-2 text-xs text-slate-400">
+          <span id="g1SourceTag" class="rounded-md bg-slate-800 px-2 py-0.5 text-slate-300">全美股普通股（除 ETF）</span>
+          <span>2日確認防雜訊</span>
+        </div>
+      </div>
+
+      <!-- Gate 1 KPI Grid -->
+      <section class="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div id="mbrCard" class="rounded-2xl border border-slate-800 border-l-4 border-l-slate-600 bg-slate-900 p-5 shadow-lg">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">MBG Ratio</span>
+            <span id="mbrBadge" class="rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-slate-300">待更新</span>
+          </div>
+          <div class="mt-3 flex items-baseline gap-2.5">
+            <div id="mbrValue" class="tabular-nums text-3xl font-extrabold text-white">—</div>
+            <div id="mbrMaValue" class="tabular-nums text-xs font-semibold text-sky-400"></div>
+          </div>
+          <p class="mt-1 text-xs text-slate-400">(新高 − 新低) ÷ 樣本總數 × 100</p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">今日創 52W 新高</span>
+            <i data-lucide="trending-up" class="h-4 w-4 text-emerald-400"></i>
+          </div>
+          <div id="highValue" class="tabular-nums mt-3 text-3xl font-extrabold text-emerald-400">—</div>
+          <p class="mt-1 text-xs text-slate-400">正面寬度信號</p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">今日創 52W 新低</span>
+            <i data-lucide="trending-down" class="h-4 w-4 text-rose-400"></i>
+          </div>
+          <div id="lowValue" class="tabular-nums mt-3 text-3xl font-extrabold text-rose-400">—</div>
+          <p class="mt-1 text-xs text-slate-400">負面寬度信號</p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">有效樣本數</span>
+            <i data-lucide="layers" class="h-4 w-4 text-sky-400"></i>
+          </div>
+          <div id="sampleValue" class="tabular-nums mt-3 text-3xl font-extrabold text-white">—</div>
+          <p class="mt-1 text-xs text-slate-400">全美股普通股（已排除 ETF）</p>
+        </div>
+      </section>
+
+      <!-- Gate 1 Chart -->
+      <section class="mb-6 rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-base font-bold text-white">MBG Ratio 趨勢圖（含 5 日移動平均線）</h3>
+            <p class="text-xs text-slate-400">虛線參考：警告線 -2% / 危險線 -9% ｜ 青色實線：5 日平滑趨勢</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+            <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-emerald-500"></span>正常 (&gt; -2%)</span>
+            <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-amber-500"></span>警戒 (-2% ~ -9%)</span>
+            <span class="inline-flex items-center gap-1"><span class="h-2.5 w-2.5 rounded-sm bg-rose-500"></span>極弱 (&lt; -9%)</span>
+            <span class="inline-flex items-center gap-1"><span class="h-0.5 w-3.5 bg-sky-400"></span>5日均線</span>
+          </div>
+        </div>
+        <div class="relative h-72 w-full">
+          <canvas id="mbgChart"></canvas>
+          <div id="chartEmpty" class="hidden absolute inset-0 flex flex-col items-center justify-center rounded-xl bg-slate-950/60 text-center">
+            <i data-lucide="bar-chart-3" class="mb-2 h-8 w-8 text-slate-600"></i>
+            <p class="text-sm font-medium text-slate-300">暫未有歷史圖表數據</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Gate 1 Tabs: History Table vs Neon Sync & Rules -->
+      <section class="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg">
+        <div class="mb-4 flex flex-col gap-3 border-b border-slate-800 pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <div class="flex items-center gap-2">
+            <button id="tabHistory" type="button" class="rounded-lg bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-white">歷史紀錄</button>
+            <button id="tabRules" type="button" class="rounded-lg px-3.5 py-1.5 text-xs font-semibold text-slate-400 hover:bg-slate-800/60 hover:text-white">Neon 同步與規則</button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="btnExportCsv" type="button" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800">
+              <i data-lucide="download" class="h-3.5 w-3.5"></i>
+              匯出 CSV
+            </button>
+            <button id="btnClearLocal" type="button" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800">
+              <i data-lucide="rotate-ccw" class="h-3.5 w-3.5"></i>
+              清除手動補錄
+            </button>
+          </div>
+        </div>
+
+        <div id="historyView" class="overflow-x-auto">
+          <table class="w-full min-w-[680px] text-left text-sm">
+            <thead>
+              <tr class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                <th class="px-3 py-2.5">日期</th>
+                <th class="px-3 py-2.5">來源</th>
+                <th class="px-3 py-2.5 text-right">52W 新高</th>
+                <th class="px-3 py-2.5 text-right">52W 新低</th>
+                <th class="px-3 py-2.5 text-right">樣本數</th>
+                <th class="px-3 py-2.5 text-right">MBG Ratio</th>
+                <th class="px-3 py-2.5 text-right">5日均線</th>
+                <th class="px-3 py-2.5">狀態</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody" class="divide-y divide-slate-800/70"></tbody>
+          </table>
+          <p id="historyEmpty" class="hidden py-10 text-center text-sm text-slate-500">暫未有紀錄</p>
+        </div>
+
+        <div id="rulesView" class="hidden space-y-4 text-xs text-slate-300">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+              <h4 class="font-bold text-white">自動化數據流（Polygon.io → Neon → Web App）</h4>
+              <ul class="mt-2 space-y-1.5 text-slate-400">
+                <li>• 每日收市後由 GitHub Actions 執行 <code class="text-sky-300">sync_polygon_to_neon.py</code></li>
+                <li>• 再執行 <code class="text-sky-300">export_dashboard_json.py</code> 匯出 <code class="text-emerald-300">dashboard_data.json</code></li>
+                <li>• 本網頁每次開啟或按「更新數據」會自動拉取最新 JSON，免除瀏覽器資料庫密碼外洩風險。</li>
+              </ul>
+            </div>
+            <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+              <h4 class="font-bold text-white">目前載入狀態</h4>
+              <div id="neonMetaBox" class="mt-2 space-y-1.5 font-mono text-[11px] text-slate-400"></div>
+            </div>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <div class="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3.5">
+              <div class="font-semibold text-emerald-400">雙閘全開（倉位上限 100%）</div>
+              <p class="mt-1 text-slate-400">第一道閘 MBG &gt; -2%（或未連續 2 日低於 -2%），且第二道閘高於 P15。</p>
+            </div>
+            <div class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5">
+              <div class="font-semibold text-amber-400">單閘警戒（倉位 30%–50%）</div>
+              <p class="mt-1 text-slate-400">任一道閘轉入警戒（連續 2 日 MBG ≤ -2% 或第二道閘跌入 P5–P15），停止追高。</p>
+            </div>
+            <div class="rounded-xl border border-rose-500/20 bg-rose-500/5 p-3.5">
+              <div class="font-semibold text-rose-400">雙閘保護（防守 0%–20%）</div>
+              <p class="mt-1 text-slate-400">兩道閘同時觸發保護，或任一閘跌穿極端線（MBG &lt; -9% 或 G2 落閘），以現金防守為主。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ========================================================== -->
+    <!-- GATE 2 PANEL: Relative Strength (Neon Live + Interactive)  -->
+    <!-- ========================================================== -->
+    <main id="panelGate2" class="hidden">
+      <div class="mb-5 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+        <div>
+          <div class="mb-1 flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-400">
+            <span>Dynamic Trading System</span>
+            <span class="text-slate-600">•</span>
+            <span id="g2DataBadge" class="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+              等待載入序列…
+            </span>
+          </div>
+          <h2 class="text-lg font-bold text-white">第二道閘：強勢股相對表現（含 P15 警戒區）</h2>
+          <p class="mt-0.5 text-xs text-slate-400">
+            RS 評分 = 3M × 40% ＋ 6M/9M/12M 各 × 20% ｜ 前 10% 一個月回報中位數 − 全部流動股中位數
+          </p>
+        </div>
+        <div class="flex shrink-0 flex-wrap items-center gap-2">
+          <label for="g2FileInput" class="cursor-pointer rounded-lg border border-sky-500/50 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25">
+            匯入 CSV / JSON
+          </label>
+          <input id="g2FileInput" type="file" accept=".csv,.json" class="hidden" />
+          <button id="g2BtnExportCsv" type="button" class="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-700">
+            匯出 CSV
+          </button>
+        </div>
+      </div>
+
+      <!-- Gate 2 KPI Cards -->
+      <section class="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div class="panel rounded-2xl p-4 shadow-lg">
+          <div class="text-xs text-slate-400">最新讀數日期</div>
+          <div id="g2KpiDate" class="tabular-nums mt-1 text-xl font-bold text-white">--</div>
+          <div id="g2KpiUniverse" class="mt-1 text-xs text-slate-500">--</div>
+        </div>
+        <div class="panel rounded-2xl p-4 shadow-lg">
+          <div class="text-xs text-slate-400">強勢股 − 全部差距</div>
+          <div id="g2KpiSpread" class="tabular-nums mt-1 text-xl font-bold text-sky-300">--</div>
+          <div id="g2KpiMedians" class="mt-1 text-xs text-slate-500">單位：百分點 (pp)</div>
+        </div>
+        <div class="panel rounded-2xl p-4 shadow-lg">
+          <div class="text-xs text-slate-400">滾動百分位 / 落閘線</div>
+          <div id="g2KpiPct" class="tabular-nums mt-1 text-xl font-bold text-amber-300">--</div>
+          <div id="g2KpiThresh" class="mt-1 text-xs text-slate-500">--</div>
+        </div>
+        <div class="panel rounded-2xl p-4 shadow-lg">
+          <div class="text-xs text-slate-400">閘門狀態</div>
+          <div class="mt-1 flex items-center gap-2">
+            <span id="g2KpiStatusBadge" class="inline-flex items-center rounded-full px-3 py-1 text-sm font-bold">--</span>
+          </div>
+          <div id="g2KpiClosedCount" class="mt-1 text-xs text-slate-500">--</div>
+        </div>
+      </section>
+
+      <!-- Gate 2 Controls + Chart -->
+      <section class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div class="panel rounded-2xl p-4 shadow-lg lg:col-span-9">
+          <div class="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 class="text-sm font-semibold text-white">強勢股減全部股票：一個月回報中位數差距（pp）</h3>
+              <p id="g2ChartSubtitle" class="text-xs text-slate-400">紅點：落閘 (≤ P5) ｜ 黃點：轉弱警戒 (P5–P15)</p>
+            </div>
+            <div class="flex items-center gap-1.5 text-xs">
+              <button data-g2-range="252" type="button" class="g2-range-btn rounded-md border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800">1年</button>
+              <button data-g2-range="504" type="button" class="g2-range-btn rounded-md border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800">2年</button>
+              <button data-g2-range="756" type="button" class="g2-range-btn range-active rounded-md border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800">3年</button>
+              <button data-g2-range="0" type="button" class="g2-range-btn rounded-md border border-slate-700 px-2.5 py-1 text-slate-300 hover:bg-slate-800">全部</button>
+            </div>
+          </div>
+          <div class="relative h-80 w-full">
+            <canvas id="g2Chart"></canvas>
+          </div>
+        </div>
+
+        <!-- Sidebar parameters -->
+        <div class="flex flex-col gap-4 lg:col-span-3">
+          <div class="panel rounded-2xl p-4 shadow-lg">
+            <h3 class="mb-3 text-sm font-semibold text-white">動態門檻參數</h3>
+            <div class="mb-4">
+              <div class="mb-1 flex justify-between text-xs">
+                <span class="text-slate-300">落閘最差百分位</span>
+                <span id="g2TailLabel" class="font-semibold text-amber-300">5%</span>
+              </div>
+              <input id="g2TailSlider" type="range" min="1" max="20" step="1" value="5" class="w-full" />
+              <div class="mt-1 flex justify-between text-[10px] text-slate-500">
+                <span>1%（極嚴格）</span>
+                <span>20%（較寬鬆）</span>
+              </div>
+            </div>
+            <div class="mb-3">
+              <label for="g2WindowSelect" class="mb-1 block text-xs text-slate-300">滾動比較視窗</label>
+              <select id="g2WindowSelect" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-sky-400 focus:outline-none">
+                <option value="252">252 交易日（約 1 年）</option>
+                <option value="504">504 交易日（約 2 年）</option>
+                <option value="756" selected>756 交易日（約 3 年・預設）</option>
+              </select>
+            </div>
+            <div class="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-[11px] leading-relaxed text-slate-400">
+              <div>• 流動股：收市 ≥ $5、50 日成交額中位數 ≥ $5M</div>
+              <div>• 年資：上市滿一年（≥ 252 交易日）</div>
+              <div>• 警戒區：P5 – P15 提示強勢股動能轉弱</div>
+            </div>
+          </div>
+
+          <div class="panel rounded-2xl p-4 shadow-lg">
+            <h3 class="mb-2 text-sm font-semibold text-white">單日讀數快速試算</h3>
+            <div class="space-y-2 text-xs">
+              <div>
+                <label for="g2CalcTop" class="mb-1 block text-slate-400">前 10% 一個月回報中位數 (%)</label>
+                <input id="g2CalcTop" type="number" step="0.1" value="2.4" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100" />
+              </div>
+              <div>
+                <label for="g2CalcAll" class="mb-1 block text-slate-400">全部股票一個月回報中位數 (%)</label>
+                <input id="g2CalcAll" type="number" step="0.1" value="-1.5" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100" />
+              </div>
+              <div id="g2CalcOutput" class="mt-2 rounded-lg border border-slate-700 bg-slate-950/90 p-2.5 text-xs"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Gate 2 Dropzone & Table -->
+      <section class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div id="g2DropZone" class="panel flex flex-col justify-between rounded-2xl border-dashed p-5 shadow-lg transition lg:col-span-5">
+          <div>
+            <h3 class="text-sm font-semibold text-white">Neon Postgres 自動同步與本機匯出</h3>
+            <p class="mt-1 text-xs leading-relaxed text-slate-400">
+              本頁部署至 GitHub Pages / Vercel 後會自動讀取同目錄的
+              <code class="rounded bg-slate-800 px-1 py-0.5 text-emerald-300">dashboard_data.json</code>。
+              若於本機直接雙擊 HTML 開啟，亦可直接將 <code class="rounded bg-slate-800 px-1 py-0.5 text-sky-300">dashboard_data.json</code> 或 CSV 拖曳至此處即時更新雙閘。
+            </p>
+            <pre id="g2CmdSnippet" class="mt-3 overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3 text-[11px] leading-relaxed text-emerald-300">python sync_polygon_to_neon.py
+python export_dashboard_json.py --output dashboard_data.json</pre>
+          </div>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button id="g2BtnCopyCmd" type="button" class="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700">
+              複製更新指令
+            </button>
+            <span class="text-[11px] text-slate-500">支援拖曳 dashboard_data.json / CSV</span>
+          </div>
+        </div>
+
+        <div class="panel rounded-2xl p-4 shadow-lg lg:col-span-7">
+          <div class="mb-3 flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-white">每日讀數明細（最新 30 筆）</h3>
+            <label class="flex items-center gap-1.5 text-xs text-slate-400">
+              <input id="g2OnlyAlertToggle" type="checkbox" class="rounded border-slate-600 bg-slate-800" />
+              僅顯示警戒／落閘日
+            </label>
+          </div>
+          <div class="max-h-64 overflow-x-auto overflow-y-auto rounded-lg border border-slate-800">
+            <table class="min-w-full divide-y divide-slate-800 text-xs">
+              <thead class="sticky top-0 bg-slate-900 text-slate-400">
+                <tr>
+                  <th class="px-3 py-2 text-left font-medium">日期</th>
+                  <th class="px-3 py-2 text-right font-medium">股票池</th>
+                  <th class="px-3 py-2 text-right font-medium">前 10%</th>
+                  <th class="px-3 py-2 text-right font-medium">差距 (pp)</th>
+                  <th class="px-3 py-2 text-right font-medium">門檻線</th>
+                  <th class="px-3 py-2 text-right font-medium">百分位</th>
+                  <th class="px-3 py-2 text-center font-medium">狀態</th>
+                </tr>
+              </thead>
+              <tbody id="g2ReadingsBody" class="divide-y divide-slate-800/70 bg-slate-950/40"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Manual Override Modal (Gate 1) -->
+  <div id="manualModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+      <div class="mb-3 flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">手動補錄第一道閘（臨時覆蓋）</h3>
+        <button id="btnManualClose" type="button" class="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white">
+          <i data-lucide="x" class="h-4 w-4"></i>
+        </button>
+      </div>
+      <p class="mb-4 text-xs text-slate-400">若盤後尚未跑完 Neon 排程，可先手動輸入 Barchart <strong class="text-slate-200">OVERALL（除 ETF）</strong> 52W 新高／新低暫存於本機瀏覽器。</p>
+      <form id="manualForm" class="space-y-3.5">
+        <div>
+          <label for="manualDate" class="mb-1 block text-xs font-medium text-slate-300">日期</label>
+          <input id="manualDate" type="date" required class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none" />
+        </div>
+        <div class="grid grid-cols-3 gap-3">
+          <div>
+            <label for="manualHighs" class="mb-1 block text-xs font-medium text-slate-300">52W 新高</label>
+            <input id="manualHighs" type="number" min="0" required placeholder="如 72" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none" />
+          </div>
+          <div>
+            <label for="manualLows" class="mb-1 block text-xs font-medium text-slate-300">52W 新低</label>
+            <input id="manualLows" type="number" min="0" required placeholder="如 138" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none" />
+          </div>
+          <div>
+            <label for="manualSample" class="mb-1 block text-xs font-medium text-slate-300">總樣本數</label>
+            <input id="manualSample" type="number" min="1" required value="5056" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none" />
+          </div>
+        </div>
+        <div class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs">
+          <span class="text-slate-400">預覽 MBG Ratio：</span>
+          <span id="previewRatio" class="tabular-nums font-bold text-slate-300">—</span>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button id="btnManualCancel" type="button" class="rounded-lg border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800">取消</button>
+          <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500">新增紀錄</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // Embedded Offline Fallback Baseline (used only if ./dashboard_data.json is unreachable)
+    // =========================================================================
+    const FALLBACK_GATE1 = [{"date":"2026-12-24","time":"18:13:00","source":"Barchart收市(除ETF)","new_highs_52w":64,"new_lows_52w":97,"total_sample":5056,"mbg_ratio":-0.65},{"date":"2026-12-23","time":"18:22:00","source":"Barchart收市(除ETF)","new_highs_52w":49,"new_lows_52w":164,"total_sample":5056,"mbg_ratio":-2.27},{"date":"2026-12-22","time":"18:39:00","source":"Barchart收市(除ETF)","new_highs_52w":54,"new_lows_52w":196,"total_sample":5070,"mbg_ratio":-2.8},{"date":"2026-12-21","time":"19:42:00","source":"Barchart收市(除ETF)","new_highs_52w":79,"new_lows_52w":186,"total_sample":5080,"mbg_ratio":-2.11},{"date":"2026-12-18","time":"16:08:00","source":"Barchart收市(除ETF)","new_highs_52w":72,"new_lows_52w":138,"total_sample":5088,"mbg_ratio":-1.3},{"date":"2026-12-17","time":"16:06:00","source":"Barchart收市(除ETF)","new_highs_52w":60,"new_lows_52w":187,"total_sample":5072,"mbg_ratio":-2.5},{"date":"2026-12-16","time":"19:41:00","source":"Barchart收市(除ETF)","new_highs_52w":28,"new_lows_52w":637,"total_sample":5072,"mbg_ratio":-12.01}];
+    const FALLBACK_GATE2 = [{"date":"2023-01-27","universe_count":1437,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.77},{"date":"2023-01-30","universe_count":1437,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.09},{"date":"2023-01-31","universe_count":1437,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.35},{"date":"2023-02-01","universe_count":1437,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.86},{"date":"2023-02-02","universe_count":1437,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.81},{"date":"2023-02-03","universe_count":1438,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.37},{"date":"2023-02-06","universe_count":1437,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.48},{"date":"2023-02-07","universe_count":1437,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.34},{"date":"2023-02-08","universe_count":1437,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.76},{"date":"2023-02-09","universe_count":1437,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.24},{"date":"2023-02-10","universe_count":1438,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.25},{"date":"2023-02-13","universe_count":1438,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.25},{"date":"2023-02-14","universe_count":1438,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.25},{"date":"2023-02-15","universe_count":1438,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.08},{"date":"2023-02-16","universe_count":1438,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.55},{"date":"2023-02-17","universe_count":1438,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.7},{"date":"2023-02-21","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.26},{"date":"2023-02-22","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.48},{"date":"2023-02-23","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.78},{"date":"2023-02-24","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.13},{"date":"2023-02-27","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.94},{"date":"2023-02-28","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.69},{"date":"2023-03-01","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.07},{"date":"2023-03-02","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.84},{"date":"2023-03-03","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.34},{"date":"2023-03-06","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.25},{"date":"2023-03-07","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.25},{"date":"2023-03-08","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.02},{"date":"2023-03-09","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.92},{"date":"2023-03-10","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.37},{"date":"2023-03-13","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.76},{"date":"2023-03-14","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.19},{"date":"2023-03-15","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.98},{"date":"2023-03-16","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.56},{"date":"2023-03-17","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.93},{"date":"2023-03-20","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.09},{"date":"2023-03-21","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.6},{"date":"2023-03-22","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.58},{"date":"2023-03-23","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.36},{"date":"2023-03-24","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.29},{"date":"2023-03-27","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.5},{"date":"2023-03-28","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.48},{"date":"2023-03-29","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.31},{"date":"2023-03-30","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.38},{"date":"2023-03-31","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.02},{"date":"2023-04-03","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.02},{"date":"2023-04-04","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.74},{"date":"2023-04-05","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.97},{"date":"2023-04-06","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.73},{"date":"2023-04-10","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.73},{"date":"2023-04-11","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.61},{"date":"2023-04-12","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.83},{"date":"2023-04-13","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.68},{"date":"2023-04-14","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.74},{"date":"2023-04-17","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.49},{"date":"2023-04-18","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.25},{"date":"2023-04-19","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.29},{"date":"2023-04-20","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.08},{"date":"2023-04-21","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.92},{"date":"2023-04-24","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.9},{"date":"2023-04-25","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.45},{"date":"2023-04-26","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.43},{"date":"2023-04-27","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.03},{"date":"2023-04-28","universe_count":1439,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.16},{"date":"2023-05-01","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.94},{"date":"2023-05-02","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.19},{"date":"2023-05-03","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.4},{"date":"2023-05-04","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.1},{"date":"2023-05-05","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.13},{"date":"2023-05-08","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.04},{"date":"2023-05-09","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.42},{"date":"2023-05-10","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.62},{"date":"2023-05-11","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.39},{"date":"2023-05-12","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.44},{"date":"2023-05-15","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.53},{"date":"2023-05-16","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.25},{"date":"2023-05-17","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.43},{"date":"2023-05-18","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.14},{"date":"2023-05-19","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.98},{"date":"2023-05-22","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.33},{"date":"2023-05-23","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.11},{"date":"2023-05-24","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.42},{"date":"2023-05-25","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.38},{"date":"2023-05-26","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.4},{"date":"2023-05-30","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.08},{"date":"2023-05-31","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.22},{"date":"2023-06-01","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.59},{"date":"2023-06-02","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.45},{"date":"2023-06-05","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.19},{"date":"2023-06-06","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.81},{"date":"2023-06-07","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.27},{"date":"2023-06-08","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.11},{"date":"2023-06-09","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.77},{"date":"2023-06-12","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.18},{"date":"2023-06-13","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.27},{"date":"2023-06-14","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.41},{"date":"2023-06-15","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.52},{"date":"2023-06-16","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.06},{"date":"2023-06-20","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.92},{"date":"2023-06-21","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.71},{"date":"2023-06-22","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.0},{"date":"2023-06-23","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.9},{"date":"2023-06-26","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.37},{"date":"2023-06-27","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.72},{"date":"2023-06-28","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.01},{"date":"2023-06-29","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.47},{"date":"2023-06-30","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.3},{"date":"2023-07-03","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.62},{"date":"2023-07-05","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.81},{"date":"2023-07-06","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.12},{"date":"2023-07-07","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.46},{"date":"2023-07-10","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.43},{"date":"2023-07-11","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.3},{"date":"2023-07-12","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.35},{"date":"2023-07-13","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.89},{"date":"2023-07-14","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.06},{"date":"2023-07-17","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.26},{"date":"2023-07-18","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.7},{"date":"2023-07-19","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.53},{"date":"2023-07-20","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.06},{"date":"2023-07-21","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.93},{"date":"2023-07-24","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.83},{"date":"2023-07-25","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.75},{"date":"2023-07-26","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.49},{"date":"2023-07-27","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.74},{"date":"2023-07-28","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.23},{"date":"2023-07-31","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.53},{"date":"2023-08-01","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.61},{"date":"2023-08-02","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.17},{"date":"2023-08-03","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.12},{"date":"2023-08-04","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.49},{"date":"2023-08-07","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.07},{"date":"2023-08-08","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.33},{"date":"2023-08-09","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.13},{"date":"2023-08-10","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.24},{"date":"2023-08-11","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.61},{"date":"2023-08-14","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.32},{"date":"2023-08-15","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.54},{"date":"2023-08-16","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.09},{"date":"2023-08-17","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.03},{"date":"2023-08-18","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.09},{"date":"2023-08-21","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.36},{"date":"2023-08-22","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.71},{"date":"2023-08-23","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.49},{"date":"2023-08-24","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.84},{"date":"2023-08-25","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.76},{"date":"2023-08-28","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.66},{"date":"2023-08-29","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.85},{"date":"2023-08-30","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.91},{"date":"2023-08-31","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.11},{"date":"2023-09-01","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.3},{"date":"2023-09-05","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.58},{"date":"2023-09-06","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.93},{"date":"2023-09-07","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.24},{"date":"2023-09-08","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.22},{"date":"2023-09-11","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.23},{"date":"2023-09-12","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.1},{"date":"2023-09-13","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.39},{"date":"2023-09-14","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.13},{"date":"2023-09-15","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.07},{"date":"2023-09-18","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.69},{"date":"2023-09-19","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.2},{"date":"2023-09-20","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.86},{"date":"2023-09-21","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.9},{"date":"2023-09-22","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.96},{"date":"2023-09-25","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.67},{"date":"2023-09-26","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.55},{"date":"2023-09-27","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.52},{"date":"2023-09-28","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.08},{"date":"2023-09-29","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.15},{"date":"2023-10-02","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.39},{"date":"2023-10-03","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.45},{"date":"2023-10-04","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.01},{"date":"2023-10-05","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.9},{"date":"2023-10-06","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.86},{"date":"2023-10-09","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.27},{"date":"2023-10-10","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.77},{"date":"2023-10-11","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.65},{"date":"2023-10-12","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.51},{"date":"2023-10-13","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.26},{"date":"2023-10-16","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.65},{"date":"2023-10-17","universe_count":1440,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.08},{"date":"2023-10-18","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.61},{"date":"2023-10-19","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.02},{"date":"2023-10-20","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.71},{"date":"2023-10-23","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.07},{"date":"2023-10-24","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.24},{"date":"2023-10-25","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.32},{"date":"2023-10-26","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.88},{"date":"2023-10-27","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.67},{"date":"2023-10-30","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.83},{"date":"2023-10-31","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.7},{"date":"2023-11-01","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.06},{"date":"2023-11-02","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.8},{"date":"2023-11-03","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.81},{"date":"2023-11-06","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.4},{"date":"2023-11-07","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.91},{"date":"2023-11-08","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.74},{"date":"2023-11-09","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.17},{"date":"2023-11-10","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.62},{"date":"2023-11-13","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.34},{"date":"2023-11-14","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.28},{"date":"2023-11-15","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.53},{"date":"2023-11-16","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.55},{"date":"2023-11-17","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.12},{"date":"2023-11-20","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.63},{"date":"2023-11-21","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.41},{"date":"2023-11-22","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.19},{"date":"2023-11-24","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.75},{"date":"2023-11-27","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.14},{"date":"2023-11-28","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.62},{"date":"2023-11-29","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.67},{"date":"2023-11-30","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.62},{"date":"2023-12-01","universe_count":1441,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.71},{"date":"2023-12-04","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.94},{"date":"2023-12-05","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.35},{"date":"2023-12-06","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.67},{"date":"2023-12-07","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.05},{"date":"2023-12-08","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.25},{"date":"2023-12-11","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.5},{"date":"2023-12-12","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.79},{"date":"2023-12-13","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.49},{"date":"2023-12-14","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.58},{"date":"2023-12-15","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.07},{"date":"2023-12-18","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.19},{"date":"2023-12-19","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.08},{"date":"2023-12-20","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.95},{"date":"2023-12-21","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.17},{"date":"2023-12-22","universe_count":1442,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.35},{"date":"2023-12-26","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.14},{"date":"2023-12-27","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.5},{"date":"2023-12-28","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.04},{"date":"2023-12-29","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.86},{"date":"2024-01-02","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.66},{"date":"2024-01-03","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.1},{"date":"2024-01-04","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.24},{"date":"2024-01-05","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.75},{"date":"2024-01-08","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.51},{"date":"2024-01-09","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.15},{"date":"2024-01-10","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.16},{"date":"2024-01-11","universe_count":1443,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.2},{"date":"2024-01-12","universe_count":1444,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.63},{"date":"2024-01-16","universe_count":1444,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.2},{"date":"2024-01-17","universe_count":1444,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.27},{"date":"2024-01-18","universe_count":1444,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.91},{"date":"2024-01-19","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.92},{"date":"2024-01-22","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.39},{"date":"2024-01-23","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.5},{"date":"2024-01-24","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.64},{"date":"2024-01-25","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.75},{"date":"2024-01-26","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.27},{"date":"2024-01-29","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.07},{"date":"2024-01-30","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.67},{"date":"2024-01-31","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.0},{"date":"2024-02-01","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.2},{"date":"2024-02-02","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.28},{"date":"2024-02-05","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.17},{"date":"2024-02-06","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.44},{"date":"2024-02-07","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.61},{"date":"2024-02-08","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.29},{"date":"2024-02-09","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.75},{"date":"2024-02-12","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.1},{"date":"2024-02-13","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.26},{"date":"2024-02-14","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.26},{"date":"2024-02-15","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.16},{"date":"2024-02-16","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.22},{"date":"2024-02-20","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.59},{"date":"2024-02-21","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.43},{"date":"2024-02-22","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.62},{"date":"2024-02-23","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.61},{"date":"2024-02-26","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.29},{"date":"2024-02-27","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.43},{"date":"2024-02-28","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.77},{"date":"2024-02-29","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.31},{"date":"2024-03-01","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.94},{"date":"2024-03-04","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.44},{"date":"2024-03-05","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.38},{"date":"2024-03-06","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.15},{"date":"2024-03-07","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.96},{"date":"2024-03-08","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.83},{"date":"2024-03-11","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.55},{"date":"2024-03-12","universe_count":1445,"top10_count":144,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.14},{"date":"2024-03-13","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.79},{"date":"2024-03-14","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.12},{"date":"2024-03-15","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.35},{"date":"2024-03-18","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.04},{"date":"2024-03-19","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.62},{"date":"2024-03-20","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.36},{"date":"2024-03-21","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.96},{"date":"2024-03-22","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.96},{"date":"2024-03-25","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.3},{"date":"2024-03-26","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.74},{"date":"2024-03-27","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.01},{"date":"2024-03-28","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.41},{"date":"2024-04-01","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.06},{"date":"2024-04-02","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.42},{"date":"2024-04-03","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.32},{"date":"2024-04-04","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.23},{"date":"2024-04-05","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.33},{"date":"2024-04-08","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.0},{"date":"2024-04-09","universe_count":1446,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.09},{"date":"2024-04-10","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.86},{"date":"2024-04-11","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.15},{"date":"2024-04-12","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.59},{"date":"2024-04-15","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.85},{"date":"2024-04-16","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.95},{"date":"2024-04-17","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.75},{"date":"2024-04-18","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.03},{"date":"2024-04-19","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.77},{"date":"2024-04-22","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.39},{"date":"2024-04-23","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.05},{"date":"2024-04-24","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.4},{"date":"2024-04-25","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.99},{"date":"2024-04-26","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.99},{"date":"2024-04-29","universe_count":1447,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.45},{"date":"2024-04-30","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.06},{"date":"2024-05-01","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.82},{"date":"2024-05-02","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.09},{"date":"2024-05-03","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.18},{"date":"2024-05-06","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.4},{"date":"2024-05-07","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.71},{"date":"2024-05-08","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.15},{"date":"2024-05-09","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.59},{"date":"2024-05-10","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.53},{"date":"2024-05-13","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.57},{"date":"2024-05-14","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.18},{"date":"2024-05-15","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.55},{"date":"2024-05-16","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.18},{"date":"2024-05-17","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.73},{"date":"2024-05-20","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.19},{"date":"2024-05-21","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.87},{"date":"2024-05-22","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.53},{"date":"2024-05-23","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.34},{"date":"2024-05-24","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.88},{"date":"2024-05-28","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.41},{"date":"2024-05-29","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.12},{"date":"2024-05-30","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.77},{"date":"2024-05-31","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.16},{"date":"2024-06-03","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.9},{"date":"2024-06-04","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.22},{"date":"2024-06-05","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.36},{"date":"2024-06-06","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.93},{"date":"2024-06-07","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.14},{"date":"2024-06-10","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.71},{"date":"2024-06-11","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.1},{"date":"2024-06-12","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.29},{"date":"2024-06-13","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.39},{"date":"2024-06-14","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.1},{"date":"2024-06-17","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.64},{"date":"2024-06-18","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.52},{"date":"2024-06-20","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.92},{"date":"2024-06-21","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.65},{"date":"2024-06-24","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.32},{"date":"2024-06-25","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.16},{"date":"2024-06-26","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.68},{"date":"2024-06-27","universe_count":1448,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.42},{"date":"2024-06-28","universe_count":1449,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.38},{"date":"2024-07-01","universe_count":1449,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.75},{"date":"2024-07-02","universe_count":1449,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.04},{"date":"2024-07-03","universe_count":1449,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.25},{"date":"2024-07-05","universe_count":1450,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.67},{"date":"2024-07-08","universe_count":1450,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.39},{"date":"2024-07-09","universe_count":1451,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.64},{"date":"2024-07-10","universe_count":1451,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.32},{"date":"2024-07-11","universe_count":1451,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.18},{"date":"2024-07-12","universe_count":1451,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.24},{"date":"2024-07-15","universe_count":1451,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.76},{"date":"2024-07-16","universe_count":1451,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.78},{"date":"2024-07-17","universe_count":1451,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.21},{"date":"2024-07-18","universe_count":1452,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.22},{"date":"2024-07-19","universe_count":1453,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.84},{"date":"2024-07-22","universe_count":1453,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.41},{"date":"2024-07-23","universe_count":1453,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.39},{"date":"2024-07-24","universe_count":1453,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.4},{"date":"2024-07-25","universe_count":1452,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.57},{"date":"2024-07-26","universe_count":1453,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.15},{"date":"2024-07-29","universe_count":1453,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.07},{"date":"2024-07-30","universe_count":1454,"top10_count":145,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.23},{"date":"2024-07-31","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.8},{"date":"2024-08-01","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.92},{"date":"2024-08-02","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-8.12},{"date":"2024-08-05","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.77},{"date":"2024-08-06","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.66},{"date":"2024-08-07","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.39},{"date":"2024-08-08","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.67},{"date":"2024-08-09","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.24},{"date":"2024-08-12","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.03},{"date":"2024-08-13","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.59},{"date":"2024-08-14","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.07},{"date":"2024-08-15","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.52},{"date":"2024-08-16","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.19},{"date":"2024-08-19","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.94},{"date":"2024-08-20","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.76},{"date":"2024-08-21","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.13},{"date":"2024-08-22","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.35},{"date":"2024-08-23","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.61},{"date":"2024-08-26","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.93},{"date":"2024-08-27","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.63},{"date":"2024-08-28","universe_count":1455,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.24},{"date":"2024-08-29","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.84},{"date":"2024-08-30","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.06},{"date":"2024-09-03","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.45},{"date":"2024-09-04","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.88},{"date":"2024-09-05","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.2},{"date":"2024-09-06","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.33},{"date":"2024-09-09","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.19},{"date":"2024-09-10","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.09},{"date":"2024-09-11","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.62},{"date":"2024-09-12","universe_count":1456,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.74},{"date":"2024-09-13","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.63},{"date":"2024-09-16","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.47},{"date":"2024-09-17","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.09},{"date":"2024-09-18","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.06},{"date":"2024-09-19","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.39},{"date":"2024-09-20","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.03},{"date":"2024-09-23","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.27},{"date":"2024-09-24","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.79},{"date":"2024-09-25","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.46},{"date":"2024-09-26","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.39},{"date":"2024-09-27","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.47},{"date":"2024-09-30","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.32},{"date":"2024-10-01","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.3},{"date":"2024-10-02","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.65},{"date":"2024-10-03","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.03},{"date":"2024-10-04","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.23},{"date":"2024-10-07","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.32},{"date":"2024-10-08","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.61},{"date":"2024-10-09","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.02},{"date":"2024-10-10","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.95},{"date":"2024-10-11","universe_count":1457,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.99},{"date":"2024-10-14","universe_count":1458,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.07},{"date":"2024-10-15","universe_count":1458,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.54},{"date":"2024-10-16","universe_count":1458,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.1},{"date":"2024-10-17","universe_count":1458,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.68},{"date":"2024-10-18","universe_count":1459,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.4},{"date":"2024-10-21","universe_count":1459,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.24},{"date":"2024-10-22","universe_count":1459,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.96},{"date":"2024-10-23","universe_count":1459,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.1},{"date":"2024-10-24","universe_count":1459,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.84},{"date":"2024-10-25","universe_count":1459,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.74},{"date":"2024-10-28","universe_count":1460,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.03},{"date":"2024-10-29","universe_count":1460,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.29},{"date":"2024-10-30","universe_count":1460,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.83},{"date":"2024-10-31","universe_count":1460,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.77},{"date":"2024-11-01","universe_count":1460,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.8},{"date":"2024-11-04","universe_count":1461,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.18},{"date":"2024-11-05","universe_count":1461,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.0},{"date":"2024-11-06","universe_count":1461,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.25},{"date":"2024-11-07","universe_count":1461,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.32},{"date":"2024-11-08","universe_count":1461,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.18},{"date":"2024-11-11","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.09},{"date":"2024-11-12","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.88},{"date":"2024-11-13","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.88},{"date":"2024-11-14","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.78},{"date":"2024-11-15","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.03},{"date":"2024-11-18","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.74},{"date":"2024-11-19","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.82},{"date":"2024-11-20","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.07},{"date":"2024-11-21","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.33},{"date":"2024-11-22","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.73},{"date":"2024-11-25","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.99},{"date":"2024-11-26","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":8.41},{"date":"2024-11-27","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.21},{"date":"2024-11-29","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.25},{"date":"2024-12-02","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.46},{"date":"2024-12-03","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.62},{"date":"2024-12-04","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.77},{"date":"2024-12-05","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.98},{"date":"2024-12-06","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.8},{"date":"2024-12-09","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.11},{"date":"2024-12-10","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.1},{"date":"2024-12-11","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.3},{"date":"2024-12-12","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.17},{"date":"2024-12-13","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.28},{"date":"2024-12-16","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.6},{"date":"2024-12-17","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.78},{"date":"2024-12-18","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.69},{"date":"2024-12-19","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.66},{"date":"2024-12-20","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.33},{"date":"2024-12-23","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.57},{"date":"2024-12-24","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.47},{"date":"2024-12-26","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.13},{"date":"2024-12-27","universe_count":1462,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.46},{"date":"2024-12-30","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.52},{"date":"2024-12-31","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.56},{"date":"2025-01-02","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.41},{"date":"2025-01-03","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.11},{"date":"2025-01-06","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.09},{"date":"2025-01-07","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.21},{"date":"2025-01-08","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.12},{"date":"2025-01-10","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.48},{"date":"2025-01-13","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.24},{"date":"2025-01-14","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.18},{"date":"2025-01-15","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.36},{"date":"2025-01-16","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.28},{"date":"2025-01-17","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.78},{"date":"2025-01-21","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.0},{"date":"2025-01-22","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.83},{"date":"2025-01-23","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.62},{"date":"2025-01-24","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.68},{"date":"2025-01-27","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.0},{"date":"2025-01-28","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.33},{"date":"2025-01-29","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.25},{"date":"2025-01-30","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.52},{"date":"2025-01-31","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.29},{"date":"2025-02-03","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.11},{"date":"2025-02-04","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.79},{"date":"2025-02-05","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.64},{"date":"2025-02-06","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.7},{"date":"2025-02-07","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.11},{"date":"2025-02-10","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.66},{"date":"2025-02-11","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.35},{"date":"2025-02-12","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.6},{"date":"2025-02-13","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.61},{"date":"2025-02-14","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.8},{"date":"2025-02-18","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.97},{"date":"2025-02-19","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.88},{"date":"2025-02-20","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.58},{"date":"2025-02-21","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.88},{"date":"2025-02-24","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.87},{"date":"2025-02-25","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.9},{"date":"2025-02-26","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.52},{"date":"2025-02-27","universe_count":1463,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.28},{"date":"2025-02-28","universe_count":1464,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.4},{"date":"2025-03-03","universe_count":1464,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.35},{"date":"2025-03-04","universe_count":1464,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.64},{"date":"2025-03-05","universe_count":1464,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.49},{"date":"2025-03-06","universe_count":1464,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-8.8},{"date":"2025-03-07","universe_count":1464,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-11.98},{"date":"2025-03-10","universe_count":1464,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-12.12},{"date":"2025-03-11","universe_count":1464,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-10.81},{"date":"2025-03-12","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-8.4},{"date":"2025-03-13","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.79},{"date":"2025-03-14","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-8.69},{"date":"2025-03-17","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.67},{"date":"2025-03-18","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.14},{"date":"2025-03-19","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-8.86},{"date":"2025-03-20","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.58},{"date":"2025-03-21","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.57},{"date":"2025-03-24","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.94},{"date":"2025-03-25","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.61},{"date":"2025-03-26","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.43},{"date":"2025-03-27","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.65},{"date":"2025-03-28","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.6},{"date":"2025-03-31","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.98},{"date":"2025-04-01","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.92},{"date":"2025-04-02","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.17},{"date":"2025-04-03","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.37},{"date":"2025-04-04","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.86},{"date":"2025-04-07","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.84},{"date":"2025-04-08","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.27},{"date":"2025-04-09","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.65},{"date":"2025-04-10","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.77},{"date":"2025-04-11","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.32},{"date":"2025-04-14","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.16},{"date":"2025-04-15","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.01},{"date":"2025-04-16","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.04},{"date":"2025-04-17","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.36},{"date":"2025-04-21","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.16},{"date":"2025-04-22","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.59},{"date":"2025-04-23","universe_count":1465,"top10_count":146,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.16},{"date":"2025-04-24","universe_count":1466,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.0},{"date":"2025-04-25","universe_count":1466,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.73},{"date":"2025-04-28","universe_count":1466,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.85},{"date":"2025-04-29","universe_count":1467,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.16},{"date":"2025-04-30","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.36},{"date":"2025-05-01","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.91},{"date":"2025-05-02","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.88},{"date":"2025-05-05","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.19},{"date":"2025-05-06","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.27},{"date":"2025-05-07","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.01},{"date":"2025-05-08","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.09},{"date":"2025-05-09","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.2},{"date":"2025-05-12","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.02},{"date":"2025-05-13","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.66},{"date":"2025-05-14","universe_count":1468,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.92},{"date":"2025-05-15","universe_count":1469,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.1},{"date":"2025-05-16","universe_count":1469,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.27},{"date":"2025-05-19","universe_count":1469,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.95},{"date":"2025-05-20","universe_count":1469,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.28},{"date":"2025-05-21","universe_count":1469,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.37},{"date":"2025-05-22","universe_count":1469,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.11},{"date":"2025-05-23","universe_count":1469,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.86},{"date":"2025-05-27","universe_count":1469,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.69},{"date":"2025-05-28","universe_count":1469,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.07},{"date":"2025-05-29","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.75},{"date":"2025-05-30","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.39},{"date":"2025-06-02","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.28},{"date":"2025-06-03","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.1},{"date":"2025-06-04","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.14},{"date":"2025-06-05","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.1},{"date":"2025-06-06","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.41},{"date":"2025-06-09","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.37},{"date":"2025-06-10","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.44},{"date":"2025-06-11","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.63},{"date":"2025-06-12","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.4},{"date":"2025-06-13","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.81},{"date":"2025-06-16","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.15},{"date":"2025-06-17","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.87},{"date":"2025-06-18","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.52},{"date":"2025-06-20","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.01},{"date":"2025-06-23","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.8},{"date":"2025-06-24","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.03},{"date":"2025-06-25","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.14},{"date":"2025-06-26","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.96},{"date":"2025-06-27","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.63},{"date":"2025-06-30","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.87},{"date":"2025-07-01","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.78},{"date":"2025-07-02","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.61},{"date":"2025-07-03","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.66},{"date":"2025-07-07","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.55},{"date":"2025-07-08","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.51},{"date":"2025-07-09","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.79},{"date":"2025-07-10","universe_count":1470,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.6},{"date":"2025-07-11","universe_count":1471,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.47},{"date":"2025-07-14","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.22},{"date":"2025-07-15","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.86},{"date":"2025-07-16","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.06},{"date":"2025-07-17","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.67},{"date":"2025-07-18","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.19},{"date":"2025-07-21","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.21},{"date":"2025-07-22","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.54},{"date":"2025-07-23","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.34},{"date":"2025-07-24","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.21},{"date":"2025-07-25","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.63},{"date":"2025-07-28","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.14},{"date":"2025-07-29","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.06},{"date":"2025-07-30","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.54},{"date":"2025-07-31","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.01},{"date":"2025-08-01","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.74},{"date":"2025-08-04","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.67},{"date":"2025-08-05","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.47},{"date":"2025-08-06","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.22},{"date":"2025-08-07","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.98},{"date":"2025-08-08","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.06},{"date":"2025-08-11","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.3},{"date":"2025-08-12","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.48},{"date":"2025-08-13","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.68},{"date":"2025-08-14","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.35},{"date":"2025-08-15","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.4},{"date":"2025-08-18","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.23},{"date":"2025-08-19","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.75},{"date":"2025-08-20","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.61},{"date":"2025-08-21","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.47},{"date":"2025-08-22","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.64},{"date":"2025-08-25","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.1},{"date":"2025-08-26","universe_count":1472,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.64},{"date":"2025-08-27","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.85},{"date":"2025-08-28","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.11},{"date":"2025-08-29","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.37},{"date":"2025-09-02","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.19},{"date":"2025-09-03","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.62},{"date":"2025-09-04","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.81},{"date":"2025-09-05","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.67},{"date":"2025-09-08","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.5},{"date":"2025-09-09","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.09},{"date":"2025-09-10","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.3},{"date":"2025-09-11","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.49},{"date":"2025-09-12","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.47},{"date":"2025-09-15","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.09},{"date":"2025-09-16","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.74},{"date":"2025-09-17","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.21},{"date":"2025-09-18","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.43},{"date":"2025-09-19","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.78},{"date":"2025-09-22","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.89},{"date":"2025-09-23","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.65},{"date":"2025-09-24","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.8},{"date":"2025-09-25","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.72},{"date":"2025-09-26","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.18},{"date":"2025-09-29","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.99},{"date":"2025-09-30","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.84},{"date":"2025-10-01","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.25},{"date":"2025-10-02","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.15},{"date":"2025-10-03","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.87},{"date":"2025-10-06","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.41},{"date":"2025-10-07","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.28},{"date":"2025-10-08","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.97},{"date":"2025-10-09","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.73},{"date":"2025-10-10","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.05},{"date":"2025-10-13","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.93},{"date":"2025-10-14","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.73},{"date":"2025-10-15","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.8},{"date":"2025-10-16","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.82},{"date":"2025-10-17","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.18},{"date":"2025-10-20","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.8},{"date":"2025-10-21","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.25},{"date":"2025-10-22","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.31},{"date":"2025-10-23","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.11},{"date":"2025-10-24","universe_count":1473,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.41},{"date":"2025-10-27","universe_count":1474,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.61},{"date":"2025-10-28","universe_count":1474,"top10_count":147,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.98},{"date":"2025-10-29","universe_count":1475,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.04},{"date":"2025-10-30","universe_count":1475,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.8},{"date":"2025-10-31","universe_count":1475,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.75},{"date":"2025-11-03","universe_count":1475,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.63},{"date":"2025-11-04","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.63},{"date":"2025-11-05","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.17},{"date":"2025-11-06","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.29},{"date":"2025-11-07","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.81},{"date":"2025-11-10","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.14},{"date":"2025-11-11","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.06},{"date":"2025-11-12","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.65},{"date":"2025-11-13","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.14},{"date":"2025-11-14","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.33},{"date":"2025-11-17","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.05},{"date":"2025-11-18","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.66},{"date":"2025-11-19","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.12},{"date":"2025-11-20","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.64},{"date":"2025-11-21","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.74},{"date":"2025-11-24","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.83},{"date":"2025-11-25","universe_count":1476,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.23},{"date":"2025-11-26","universe_count":1477,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.13},{"date":"2025-11-28","universe_count":1477,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.31},{"date":"2025-12-01","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.4},{"date":"2025-12-02","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.38},{"date":"2025-12-03","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.89},{"date":"2025-12-04","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.24},{"date":"2025-12-05","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.93},{"date":"2025-12-08","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.15},{"date":"2025-12-09","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.09},{"date":"2025-12-10","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.27},{"date":"2025-12-11","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.46},{"date":"2025-12-12","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.92},{"date":"2025-12-15","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.92},{"date":"2025-12-16","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.38},{"date":"2025-12-17","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.82},{"date":"2025-12-18","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.44},{"date":"2025-12-19","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.08},{"date":"2025-12-22","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.27},{"date":"2025-12-23","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.87},{"date":"2025-12-24","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.05},{"date":"2025-12-26","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.17},{"date":"2025-12-29","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.77},{"date":"2025-12-30","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.77},{"date":"2025-12-31","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.09},{"date":"2026-01-02","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.3},{"date":"2026-01-05","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.29},{"date":"2026-01-06","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.32},{"date":"2026-01-07","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.32},{"date":"2026-01-08","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.4},{"date":"2026-01-09","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.86},{"date":"2026-01-12","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.86},{"date":"2026-01-13","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.12},{"date":"2026-01-14","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.22},{"date":"2026-01-15","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.76},{"date":"2026-01-16","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.92},{"date":"2026-01-20","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.39},{"date":"2026-01-21","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.35},{"date":"2026-01-22","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.69},{"date":"2026-01-23","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.33},{"date":"2026-01-26","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.32},{"date":"2026-01-27","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.83},{"date":"2026-01-28","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.0},{"date":"2026-01-29","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.88},{"date":"2026-01-30","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.45},{"date":"2026-02-02","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.75},{"date":"2026-02-03","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.65},{"date":"2026-02-04","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.29},{"date":"2026-02-05","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.67},{"date":"2026-02-06","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.78},{"date":"2026-02-09","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.72},{"date":"2026-02-10","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.14},{"date":"2026-02-11","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.86},{"date":"2026-02-12","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.43},{"date":"2026-02-13","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.46},{"date":"2026-02-17","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.6},{"date":"2026-02-18","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.6},{"date":"2026-02-19","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.67},{"date":"2026-02-20","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.24},{"date":"2026-02-23","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.38},{"date":"2026-02-24","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.02},{"date":"2026-02-25","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.58},{"date":"2026-02-26","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.09},{"date":"2026-02-27","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.31},{"date":"2026-03-02","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.83},{"date":"2026-03-03","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.22},{"date":"2026-03-04","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.0},{"date":"2026-03-05","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.26},{"date":"2026-03-06","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.77},{"date":"2026-03-09","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.45},{"date":"2026-03-10","universe_count":1479,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.6},{"date":"2026-03-11","universe_count":1479,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.7},{"date":"2026-03-12","universe_count":1479,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.23},{"date":"2026-03-13","universe_count":1479,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.87},{"date":"2026-03-16","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.62},{"date":"2026-03-17","universe_count":1478,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.11},{"date":"2026-03-18","universe_count":1480,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.18},{"date":"2026-03-19","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.17},{"date":"2026-03-20","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.27},{"date":"2026-03-23","universe_count":1480,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.91},{"date":"2026-03-24","universe_count":1480,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.21},{"date":"2026-03-25","universe_count":1480,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.77},{"date":"2026-03-26","universe_count":1480,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.32},{"date":"2026-03-27","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.75},{"date":"2026-03-30","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.03},{"date":"2026-03-31","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.12},{"date":"2026-04-01","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.51},{"date":"2026-04-02","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.18},{"date":"2026-04-06","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.01},{"date":"2026-04-07","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.67},{"date":"2026-04-08","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.75},{"date":"2026-04-09","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.23},{"date":"2026-04-10","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.52},{"date":"2026-04-13","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.46},{"date":"2026-04-14","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.15},{"date":"2026-04-15","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.22},{"date":"2026-04-16","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.5},{"date":"2026-04-17","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.41},{"date":"2026-04-20","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.68},{"date":"2026-04-21","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.2},{"date":"2026-04-22","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.07},{"date":"2026-04-23","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.98},{"date":"2026-04-24","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.25},{"date":"2026-04-27","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.95},{"date":"2026-04-28","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.71},{"date":"2026-04-29","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.79},{"date":"2026-04-30","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.12},{"date":"2026-05-01","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":8.17},{"date":"2026-05-04","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":8.15},{"date":"2026-05-05","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":8.35},{"date":"2026-05-06","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":8.97},{"date":"2026-05-07","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.12},{"date":"2026-05-08","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":8.2},{"date":"2026-05-11","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":11.91},{"date":"2026-05-12","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":11.2},{"date":"2026-05-13","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":14.09},{"date":"2026-05-14","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":13.12},{"date":"2026-05-15","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":11.82},{"date":"2026-05-18","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.28},{"date":"2026-05-19","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.2},{"date":"2026-05-20","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":8.12},{"date":"2026-05-21","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.39},{"date":"2026-05-22","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.77},{"date":"2026-05-26","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.12},{"date":"2026-05-27","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.46},{"date":"2026-05-28","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.05},{"date":"2026-05-29","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.26},{"date":"2026-06-01","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.01},{"date":"2026-06-02","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.72},{"date":"2026-06-03","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.99},{"date":"2026-06-04","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.33},{"date":"2026-06-05","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.78},{"date":"2026-06-08","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.48},{"date":"2026-06-09","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.76},{"date":"2026-06-10","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.73},{"date":"2026-06-11","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.4},{"date":"2026-06-12","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.95},{"date":"2026-06-15","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.95},{"date":"2026-06-16","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.76},{"date":"2026-06-17","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.45},{"date":"2026-06-18","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.06},{"date":"2026-06-22","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.8},{"date":"2026-06-23","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.27},{"date":"2026-06-24","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.74},{"date":"2026-06-25","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.28},{"date":"2026-06-26","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.76},{"date":"2026-06-29","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.17},{"date":"2026-06-30","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.21},{"date":"2026-07-01","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.62},{"date":"2026-07-02","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-13.27},{"date":"2026-07-06","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-13.55},{"date":"2026-07-07","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-15.39},{"date":"2026-07-08","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.71},{"date":"2026-07-09","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.6},{"date":"2026-07-10","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.1},{"date":"2026-07-13","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.52},{"date":"2026-07-14","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.21},{"date":"2026-07-15","universe_count":1481,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.74},{"date":"2026-07-16","universe_count":1482,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-17.71},{"date":"2026-07-17","universe_count":1482,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-14.49},{"date":"2026-07-20","universe_count":1482,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-15.5},{"date":"2026-07-21","universe_count":1482,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-13.21},{"date":"2026-07-22","universe_count":1482,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-15.72},{"date":"2026-07-23","universe_count":1482,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.13},{"date":"2026-07-24","universe_count":1482,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-12.76},{"date":"2026-07-27","universe_count":1482,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-15.31},{"date":"2026-07-28","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-15.18},{"date":"2026-07-29","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-20.66},{"date":"2026-07-30","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-18.9},{"date":"2026-07-31","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-15.55},{"date":"2026-08-03","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.83},{"date":"2026-08-04","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-8.39},{"date":"2026-08-05","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.8},{"date":"2026-08-06","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.37},{"date":"2026-08-07","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.46},{"date":"2026-08-10","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-8.93},{"date":"2026-08-11","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.24},{"date":"2026-08-12","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.32},{"date":"2026-08-13","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.54},{"date":"2026-08-14","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.19},{"date":"2026-08-17","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.62},{"date":"2026-08-18","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.18},{"date":"2026-08-19","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.08},{"date":"2026-08-20","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.32},{"date":"2026-08-21","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.83},{"date":"2026-08-24","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.29},{"date":"2026-08-25","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.24},{"date":"2026-08-26","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.87},{"date":"2026-08-27","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.98},{"date":"2026-08-28","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.32},{"date":"2026-08-31","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.41},{"date":"2026-09-01","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.99},{"date":"2026-09-02","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.84},{"date":"2026-09-03","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.9},{"date":"2026-09-04","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.05},{"date":"2026-09-08","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.1},{"date":"2026-09-09","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.06},{"date":"2026-09-10","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.55},{"date":"2026-09-11","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.3},{"date":"2026-09-14","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.45},{"date":"2026-09-15","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.84},{"date":"2026-09-16","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.1},{"date":"2026-09-17","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.35},{"date":"2026-09-18","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.27},{"date":"2026-09-21","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.1},{"date":"2026-09-22","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.31},{"date":"2026-09-23","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.64},{"date":"2026-09-24","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.67},{"date":"2026-09-25","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.35},{"date":"2026-09-28","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.01},{"date":"2026-09-29","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.11},{"date":"2026-09-30","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":6.67},{"date":"2026-10-01","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.74},{"date":"2026-10-02","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.59},{"date":"2026-10-05","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":7.53},{"date":"2026-10-06","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.99},{"date":"2026-10-07","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.39},{"date":"2026-10-08","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.21},{"date":"2026-10-09","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":4.66},{"date":"2026-10-12","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":3.47},{"date":"2026-10-13","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":5.06},{"date":"2026-10-14","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.99},{"date":"2026-10-15","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.39},{"date":"2026-10-16","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.32},{"date":"2026-10-19","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.53},{"date":"2026-10-20","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.11},{"date":"2026-10-21","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-1.66},{"date":"2026-10-22","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.35},{"date":"2026-10-23","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-2.3},{"date":"2026-10-26","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.76},{"date":"2026-10-27","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.96},{"date":"2026-10-28","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-3.8},{"date":"2026-10-29","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-6.18},{"date":"2026-10-30","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-11.49},{"date":"2026-11-02","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-17.0},{"date":"2026-11-03","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-16.5},{"date":"2026-11-04","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-20.97},{"date":"2026-11-05","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-22.67},{"date":"2026-11-06","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-21.69},{"date":"2026-11-09","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-20.42},{"date":"2026-11-10","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-16.6},{"date":"2026-11-11","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-15.29},{"date":"2026-11-12","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-12.46},{"date":"2026-11-13","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.38},{"date":"2026-11-16","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-7.63},{"date":"2026-11-17","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.57},{"date":"2026-11-18","universe_count":1483,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-10.14},{"date":"2026-11-19","universe_count":1484,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-11.72},{"date":"2026-11-20","universe_count":1484,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-8.23},{"date":"2026-11-23","universe_count":1484,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-10.57},{"date":"2026-11-24","universe_count":1484,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-11.54},{"date":"2026-11-25","universe_count":1484,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-11.44},{"date":"2026-11-27","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-9.29},{"date":"2026-11-30","universe_count":1484,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-5.69},{"date":"2026-12-01","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-4.2},{"date":"2026-12-02","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.39},{"date":"2026-12-03","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":-0.52},{"date":"2026-12-04","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.03},{"date":"2026-12-07","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":2.44},{"date":"2026-12-08","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.38},{"date":"2026-12-09","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.64},{"date":"2026-12-10","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.57},{"date":"2026-12-11","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.71},{"date":"2026-12-14","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.95},{"date":"2026-12-15","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.6},{"date":"2026-12-16","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.58},{"date":"2026-12-17","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.94},{"date":"2026-12-18","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.86},{"date":"2026-12-21","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.5},{"date":"2026-12-22","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.43},{"date":"2026-12-23","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":1.42},{"date":"2026-12-24","universe_count":1485,"top10_count":148,"top10_median_1m":null,"all_median_1m":null,"spread_pp":0.74}];
+    const LOCAL_MANUAL_KEY = 'pg_neon_manual_g1_overrides_v1';
+
+    let appMeta = {
+      source: '內建基準快照（離線模式）',
+      generated_at: null,
+      mode: 'fallback' // 'neon' | 'uploaded' | 'fallback'
+    };
+
+    let g1BaseRows = FALLBACK_GATE1.slice(); // newest first
+    let g1Computed = [];                     // newest first with 5d MA & 2d hysteresis
+    let g2BaseRows = FALLBACK_GATE2.slice(); // oldest first
+    let g2Computed = [];
+    let g1Chart = null;
+    let g2Chart = null;
+    let g2ChartRange = 756;
+
+    // =========================================================================
+    // Utilities
+    // =========================================================================
+    function loadJSON(key, fallback) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch (_) { return fallback; }
+    }
+
+    function saveJSON(key, val) {
+      try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {}
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function showToast(msg, type = 'info') {
+      const toast = document.getElementById('toast');
+      const icon = document.getElementById('toastIcon');
+      const text = document.getElementById('toastText');
+      const colorMap = { success: 'text-emerald-400', error: 'text-rose-400', info: 'text-sky-400' };
+      icon.className = 'text-base ' + (colorMap[type] || 'text-sky-400');
+      text.textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => toast.classList.add('hidden'), 3200);
+    }
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast('已複製更新指令', 'success'));
+      }
+    }
+
+    function formatSyncTime(isoStr) {
+      if (!isoStr) return '';
+      try {
+        const d = new Date(isoStr);
+        if (Number.isNaN(d.getTime())) return isoStr;
+        return d.toLocaleString('zh-HK', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+      } catch (_) { return isoStr; }
+    }
+
+    // =========================================================================
+    // Gate 1 Computation (5-day MA + 2-day Hysteresis Confirmation)
+    // =========================================================================
+    function getG1StatusObj(ratio, prevRatio) {
+      if (ratio == null || Number.isNaN(ratio)) {
+        return { text: '待更新', level: 'unknown', color: '#64748b', border: '#475569', badge: 'bg-slate-800 text-slate-300', desc: '未有數據' };
+      }
+      if (ratio < -9) {
+        return { text: '極弱', level: 'closed', color: '#f43f5e', border: '#f43f5e', badge: 'bg-rose-500/15 text-rose-300 border border-rose-500/30', desc: 'MBG Ratio 跌破 -9%，觸發高風險保護信號' };
+      }
+      if (ratio <= -6) {
+        return { text: '弱勢', level: 'warn', color: '#f97316', border: '#f97316', badge: 'bg-orange-500/15 text-orange-300 border border-orange-500/30', desc: '市場寬度偏弱，接近保護臨界點' };
+      }
+      if (ratio <= -2) {
+        if (prevRatio != null && prevRatio <= -2) {
+          return { text: '警戒', level: 'warn', color: '#f59e0b', border: '#f59e0b', badge: 'bg-amber-500/15 text-amber-300 border border-amber-500/30', desc: '連續 2 日低於 -2%，確認市場寬度轉弱' };
+        }
+        return { text: '單日轉弱', level: 'caution', color: '#eab308', border: '#eab308', badge: 'bg-yellow-500/15 text-yellow-200 border border-yellow-500/30', desc: '首日跌破 -2%，觀察翌日是否確認（防雜訊緩衝）' };
+      }
+      if (ratio > 5) {
+        return { text: '極強', level: 'open', color: '#10b981', border: '#10b981', badge: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30', desc: '市場寬度極強，第一道閘安全開放' };
+      }
+      return { text: '正常', level: 'open', color: '#10b981', border: '#10b981', badge: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30', desc: '市場寬度健康，第一道閘正常開放' };
+    }
+
+    function recomputeGate1() {
+      // Merge manual browser overrides (if any) by date
+      const manualOverrides = loadJSON(LOCAL_MANUAL_KEY, []);
+      const byDate = new Map();
+      for (const r of g1BaseRows) {
+        byDate.set(r.date, { ...r });
+      }
+      for (const m of manualOverrides) {
+        byDate.set(m.date, { ...m });
+      }
+
+      // Sort chronologically (oldest -> newest) for 5-day MA and LAG(1)
+      const asc = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+      const enrichedAsc = asc.map((r, i) => {
+        const ratio = Number(r.mbg_ratio);
+        const start = Math.max(0, i - 4);
+        const slice = asc.slice(start, i + 1).map(x => Number(x.mbg_ratio));
+        const ma5 = slice.reduce((a, b) => a + b, 0) / slice.length;
+        const prevRatio = i > 0 ? Number(asc[i - 1].mbg_ratio) : null;
+        const st = getG1StatusObj(ratio, prevRatio);
+        return {
+          ...r,
+          mbg_ratio: Number(ratio.toFixed(2)),
+          mbg_5d_ma: Number(ma5.toFixed(2)),
+          statusObj: st
+        };
+      });
+
+      g1Computed = enrichedAsc.reverse(); // newest first
+      renderGate1();
+    }
+
+    function renderGate1() {
+      const latest = g1Computed[0];
+      const mbrCard = document.getElementById('mbrCard');
+      const mbrValue = document.getElementById('mbrValue');
+      const mbrMaValue = document.getElementById('mbrMaValue');
+      const mbrBadge = document.getElementById('mbrBadge');
+      const gateDot = document.getElementById('gateDot');
+      const gateHeadline = document.getElementById('gateHeadline');
+
+      if (!latest) {
+        mbrValue.textContent = '—';
+        mbrMaValue.textContent = '';
+        document.getElementById('chartEmpty').classList.remove('hidden');
+        document.getElementById('historyEmpty').classList.remove('hidden');
+        return;
+      }
+
+      const st = latest.statusObj;
+      mbrValue.textContent = `${latest.mbg_ratio.toFixed(2)}%`;
+      mbrValue.style.color = st.color;
+      mbrMaValue.textContent = `5日均 ${latest.mbg_5d_ma.toFixed(2)}%`;
+      mbrCard.style.borderLeftColor = st.border;
+      mbrBadge.textContent = st.text;
+      mbrBadge.className = `rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${st.badge}`;
+
+      document.getElementById('highValue').textContent = latest.new_highs_52w.toLocaleString();
+      document.getElementById('lowValue').textContent = latest.new_lows_52w.toLocaleString();
+      document.getElementById('sampleValue').textContent = latest.total_sample.toLocaleString();
+      document.getElementById('g1LastUpdateText').textContent = `最新日期：${latest.date} · 來源：${latest.source}`;
+      document.getElementById('g1SourceTag').textContent = latest.source;
+      gateDot.style.backgroundColor = st.color;
+      gateHeadline.textContent = `第一道閘狀態：${st.text}（${st.desc}）`;
+
+      // Render Chart
+      document.getElementById('chartEmpty').classList.add('hidden');
+      const ordered = [...g1Computed].reverse().slice(-60);
+      const labels = ordered.map(d => d.date.slice(5));
+      const values = ordered.map(d => d.mbg_ratio);
+      const ma5Values = ordered.map(d => d.mbg_5d_ma);
+      const colors = ordered.map(d => d.statusObj.color);
+
+      const ctx = document.getElementById('mbgChart').getContext('2d');
+      if (g1Chart) g1Chart.destroy();
+      g1Chart = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'MBG Ratio (%)',
+              data: values,
+              backgroundColor: colors,
+              borderRadius: 5,
+              maxBarThickness: 38,
+              order: 2
+            },
+            {
+              type: 'line',
+              label: '5日平滑均線 (%)',
+              data: ma5Values,
+              borderColor: '#38bdf8',
+              borderWidth: 2,
+              tension: 0.25,
+              pointRadius: ordered.length <= 20 ? 3 : 0,
+              fill: false,
+              order: 1
+            },
+            {
+              type: 'line',
+              label: '警告線 (-2%)',
+              data: ordered.map(() => -2),
+              borderColor: '#f59e0b',
+              borderWidth: 1.3,
+              borderDash: [5, 5],
+              pointRadius: 0,
+              fill: false
+            },
+            {
+              type: 'line',
+              label: '危險線 (-9%)',
+              data: ordered.map(() => -9),
+              borderColor: '#f43f5e',
+              borderWidth: 1.3,
+              borderDash: [5, 5],
+              pointRadius: 0,
+              fill: false
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { labels: { color: '#cbd5e1', font: { size: 11 } } },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              borderColor: '#334155',
+              borderWidth: 1,
+              callbacks: {
+                label: (c) => `${c.dataset.label}: ${Number(c.parsed.y).toFixed(2)}%`
+              }
+            }
+          },
+          scales: {
+            x: { grid: { color: 'rgba(148,163,184,0.08)' }, ticks: { color: '#94a3b8', font: { size: 11 } } },
+            y: { grid: { color: 'rgba(148,163,184,0.12)' }, ticks: { color: '#94a3b8', font: { size: 11 }, callback: v => `${v}%` } }
+          }
+        }
+      });
+
+      // Render History Table
+      const tbody = document.getElementById('historyBody');
+      document.getElementById('historyEmpty').classList.add('hidden');
+      tbody.innerHTML = g1Computed.slice(0, 45).map(item => `
+        <tr class="transition hover:bg-slate-800/50">
+          <td class="px-3 py-2.5 font-medium text-slate-200 tabular-nums">${escapeHtml(item.date)}</td>
+          <td class="px-3 py-2.5"><span class="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">${escapeHtml(item.source)}</span></td>
+          <td class="px-3 py-2.5 text-right font-semibold text-emerald-400 tabular-nums">${item.new_highs_52w.toLocaleString()}</td>
+          <td class="px-3 py-2.5 text-right font-semibold text-rose-400 tabular-nums">${item.new_lows_52w.toLocaleString()}</td>
+          <td class="px-3 py-2.5 text-right text-slate-300 tabular-nums">${item.total_sample.toLocaleString()}</td>
+          <td class="px-3 py-2.5 text-right font-bold tabular-nums" style="color:${item.statusObj.color}">${item.mbg_ratio.toFixed(2)}%</td>
+          <td class="px-3 py-2.5 text-right text-sky-300 tabular-nums">${item.mbg_5d_ma.toFixed(2)}%</td>
+          <td class="px-3 py-2.5"><span class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${item.statusObj.badge}">${item.statusObj.text}</span></td>
+        </tr>
+      `).join('');
+    }
+
+    // =========================================================================
+    // Gate 2 Computation (Rolling Percentile + P15 Yellow Warning Zone)
+    // =========================================================================
+    function g2Percentile(arr, p) {
+      if (!arr.length) return 0;
+      const sorted = arr.slice().sort((a, b) => a - b);
+      const idx = (p / 100) * (sorted.length - 1);
+      const lo = Math.floor(idx);
+      const hi = Math.ceil(idx);
+      if (lo === hi) return sorted[lo];
+      return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+    }
+
+    function recomputeGate2() {
+      const tailPct = Number(document.getElementById('g2TailSlider').value);
+      const winDays = Number(document.getElementById('g2WindowSelect').value);
+      document.getElementById('g2TailLabel').textContent = tailPct + '%';
+
+      const spreads = g2BaseRows.map(r => Number(r.spread_pp));
+      g2Computed = g2BaseRows.map((r, i) => {
+        const start = Math.max(0, i - winDays + 1);
+        const slice = spreads.slice(start, i + 1);
+        const pThresh = g2Percentile(slice, tailPct);
+        const rank = (slice.filter(x => x <= spreads[i]).length / slice.length) * 100;
+        const isWarmup = i + 1 < Math.min(winDays, 60);
+
+        let status = '開閘';
+        if (isWarmup) status = '暖機期';
+        else if (spreads[i] <= pThresh) status = '落閘';
+        else if (rank <= Math.max(15, tailPct + 5)) status = '警戒';
+
+        return {
+          ...r,
+          spread_pp: Number(spreads[i].toFixed(2)),
+          rolling_p05_pp: Number(pThresh.toFixed(2)),
+          percentile: Number(rank.toFixed(1)),
+          gate_status: status
+        };
+      });
+
+      renderGate2();
+      updateDualGateHUD();
+    }
+
+    function renderGate2() {
+      const badge = document.getElementById('g2DataBadge');
+      if (appMeta.mode === 'neon') {
+        badge.textContent = `Neon Live 同步（${g2Computed.length} 筆）`;
+        badge.className = 'rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300';
+      } else if (appMeta.mode === 'uploaded') {
+        badge.textContent = `手動匯入序列（${g2Computed.length} 筆）`;
+        badge.className = 'rounded-full border border-sky-500/40 bg-sky-500/10 px-2.5 py-0.5 text-[11px] font-medium text-sky-300';
+      } else {
+        badge.textContent = `離線基準快照（${g2Computed.length} 筆）`;
+        badge.className = 'rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-300';
+      }
+
+      if (!g2Computed.length) return;
+      const latest = g2Computed[g2Computed.length - 1];
+      document.getElementById('g2KpiDate').textContent = latest.date;
+      document.getElementById('g2KpiUniverse').textContent = latest.universe_count
+        ? `股票池 ${latest.universe_count.toLocaleString()} 隻（前 10% ≈ ${latest.top10_count || Math.round(latest.universe_count * 0.1)} 隻）`
+        : '未提供股票池數量';
+
+      const spEl = document.getElementById('g2KpiSpread');
+      spEl.textContent = `${latest.spread_pp >= 0 ? '+' : ''}${latest.spread_pp.toFixed(2)} pp`;
+      spEl.className = `tabular-nums mt-1 text-xl font-bold ${latest.spread_pp >= 0 ? 'text-sky-300' : 'text-rose-400'}`;
+
+      const medEl = document.getElementById('g2KpiMedians');
+      if (latest.top10_median_1m != null && latest.all_median_1m != null) {
+        medEl.textContent = `Top10: ${latest.top10_median_1m > 0 ? '+' : ''}${latest.top10_median_1m}% ｜ 全部: ${latest.all_median_1m > 0 ? '+' : ''}${latest.all_median_1m}%`;
+      } else {
+        medEl.textContent = '單位：百分點 (pp)';
+      }
+
+      document.getElementById('g2KpiPct').textContent = `P${latest.percentile.toFixed(1)}`;
+      document.getElementById('g2KpiThresh').textContent = `落閘門檻線：${latest.rolling_p05_pp.toFixed(2)} pp`;
+
+      const statusBadge = document.getElementById('g2KpiStatusBadge');
+      statusBadge.textContent = latest.gate_status;
+      if (latest.gate_status === '落閘') {
+        statusBadge.className = 'inline-flex items-center rounded-full border border-rose-500/50 bg-rose-500/20 px-3 py-1 text-sm font-bold text-rose-300';
+      } else if (latest.gate_status === '警戒') {
+        statusBadge.className = 'inline-flex items-center rounded-full border border-amber-500/50 bg-amber-500/20 px-3 py-1 text-sm font-bold text-amber-300';
+      } else {
+        statusBadge.className = 'inline-flex items-center rounded-full border border-emerald-500/50 bg-emerald-500/20 px-3 py-1 text-sm font-bold text-emerald-300';
+      }
+
+      const closedCount = g2Computed.filter(r => r.gate_status === '落閘').length;
+      const warnCount = g2Computed.filter(r => r.gate_status === '警戒').length;
+      document.getElementById('g2KpiClosedCount').textContent = `歷史落閘 ${closedCount} 次｜警戒 ${warnCount} 次`;
+
+      // Chart
+      const ctx = document.getElementById('g2Chart').getContext('2d');
+      const tailPct = Number(document.getElementById('g2TailSlider').value);
+      const view = g2ChartRange > 0 && g2Computed.length > g2ChartRange
+        ? g2Computed.slice(-g2ChartRange)
+        : g2Computed;
+
+      const labels = view.map(r => r.date);
+      const spreadData = view.map(r => r.spread_pp);
+      const threshData = view.map(r => r.rolling_p05_pp);
+      const pointColors = view.map((r, idx) => {
+        if (idx === view.length - 1) return r.gate_status === '落閘' ? '#ef4444' : (r.gate_status === '警戒' ? '#f59e0b' : '#38bdf8');
+        if (r.gate_status === '落閘') return '#ef4444';
+        if (r.gate_status === '警戒') return '#f59e0b';
+        return 'transparent';
+      });
+      const pointRadii = view.map((r, idx) => {
+        if (idx === view.length - 1) return 5.5;
+        if (r.gate_status === '落閘') return 2.5;
+        if (r.gate_status === '警戒') return 1.8;
+        return 0;
+      });
+
+      if (g2Chart) g2Chart.destroy();
+      g2Chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: '強勢股 − 全部差距 (pp)',
+              data: spreadData,
+              borderColor: '#4f86f7',
+              borderWidth: 1.5,
+              tension: 0.12,
+              fill: false,
+              pointRadius: pointRadii,
+              pointHoverRadius: 6,
+              pointBackgroundColor: pointColors,
+              pointBorderColor: pointColors
+            },
+            {
+              label: `最差 ${tailPct}% 落閘線`,
+              data: threshData,
+              borderColor: '#f59e0b',
+              borderWidth: 1.3,
+              borderDash: [6, 4],
+              fill: false,
+              pointRadius: 0
+            },
+            {
+              label: '零線',
+              data: labels.map(() => 0),
+              borderColor: 'rgba(148, 163, 184, 0.3)',
+              borderWidth: 1,
+              fill: false,
+              pointRadius: 0
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { labels: { color: '#cbd5e1', font: { size: 11 }, boxWidth: 16 } },
+            tooltip: {
+              backgroundColor: '#0f172a',
+              borderColor: '#334155',
+              borderWidth: 1,
+              callbacks: {
+                afterBody: (items) => {
+                  const row = view[items[0].dataIndex];
+                  if (!row) return '';
+                  let extra = `狀態：${row.gate_status} ｜ 百分位：P${row.percentile.toFixed(1)}`;
+                  if (row.top10_median_1m != null && row.all_median_1m != null) {
+                    extra += `\nTop10 1M：${row.top10_median_1m}% ｜ 全部 1M：${row.all_median_1m}%`;
+                  }
+                  return extra;
+                }
+              }
+            }
+          },
+          scales: {
+            x: { ticks: { color: '#94a3b8', maxTicksLimit: 8, font: { size: 10 } }, grid: { color: 'rgba(51, 65, 85, 0.25)' } },
+            y: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: 'rgba(51, 65, 85, 0.35)' }, title: { display: true, text: '百分點 (pp)', color: '#94a3b8', font: { size: 11 } } }
+          }
+        }
+      });
+
+      // Table
+      renderG2Table();
+      updateG2Calculator();
+    }
+
+    function renderG2Table() {
+      const onlyAlert = document.getElementById('g2OnlyAlertToggle').checked;
+      let rows = g2Computed.slice().reverse();
+      if (onlyAlert) rows = rows.filter(r => r.gate_status === '落閘' || r.gate_status === '警戒');
+      rows = rows.slice(0, 30);
+
+      const tbody = document.getElementById('g2ReadingsBody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="px-3 py-6 text-center text-slate-500">無符合篩選條件的紀錄</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = rows.map(r => {
+        const badgeCls = r.gate_status === '落閘'
+          ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+          : (r.gate_status === '警戒'
+            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+            : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40');
+        const spreadCls = r.spread_pp >= 0 ? 'text-sky-300' : 'text-rose-300';
+        return `
+          <tr class="hover:bg-slate-800/40">
+            <td class="whitespace-nowrap px-3 py-2 text-slate-200 tabular-nums">${escapeHtml(r.date)}</td>
+            <td class="px-3 py-2 text-right text-slate-300 tabular-nums">${r.universe_count ? r.universe_count.toLocaleString() : '-'}</td>
+            <td class="px-3 py-2 text-right text-slate-300 tabular-nums">${r.top10_count ? r.top10_count.toLocaleString() : '-'}</td>
+            <td class="px-3 py-2 text-right font-semibold tabular-nums ${spreadCls}">${r.spread_pp >= 0 ? '+' : ''}${r.spread_pp.toFixed(2)}</td>
+            <td class="px-3 py-2 text-right text-amber-300/90 tabular-nums">${r.rolling_p05_pp.toFixed(2)}</td>
+            <td class="px-3 py-2 text-right text-slate-300 tabular-nums">P${r.percentile.toFixed(1)}</td>
+            <td class="px-3 py-2 text-center"><span class="inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badgeCls}">${escapeHtml(r.gate_status)}</span></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function updateG2Calculator() {
+      const topVal = Number(document.getElementById('g2CalcTop').value || 0);
+      const allVal = Number(document.getElementById('g2CalcAll').value || 0);
+      const spread = topVal - allVal;
+      const latest = g2Computed[g2Computed.length - 1];
+      const thresh = latest ? latest.rolling_p05_pp : -9.2;
+      const isClosed = spread <= thresh;
+      const out = document.getElementById('g2CalcOutput');
+      out.textContent = `差距：${spread >= 0 ? '+' : ''}${spread.toFixed(2)} pp → ${isClosed ? '落閘（低於門檻）' : '開閘（高於門檻）'}（門檻 ${thresh.toFixed(2)} pp）`;
+      out.className = `mt-2 rounded-lg border p-2.5 text-xs font-medium ${
+        isClosed ? 'border-rose-500/40 bg-rose-500/10 text-rose-200' : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+      }`;
+    }
+
+    // =========================================================================
+    // Dual-Gate Combined HUD & Neon Sync Metadata
+    // =========================================================================
+    function updateDualGateHUD() {
+      const g1 = g1Computed[0];
+      const g1St = g1 ? g1.statusObj : getG1StatusObj(null, null);
+
+      document.getElementById('hudG1Val').textContent = g1 ? `${g1.mbg_ratio.toFixed(2)}%` : '—';
+      document.getElementById('hudG1Val').style.color = g1St.color;
+      document.getElementById('hudG1Ma').textContent = g1 ? `(5日 ${g1.mbg_5d_ma.toFixed(2)}%)` : '';
+      document.getElementById('hudG1Date').textContent = g1 ? g1.date : '--';
+      document.getElementById('hudG1Badge').textContent = g1St.text;
+      document.getElementById('hudG1Badge').className = `rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${g1St.badge}`;
+
+      const g2 = g2Computed.length ? g2Computed[g2Computed.length - 1] : null;
+      const g2Level = !g2 ? 'unknown' : (g2.gate_status === '落閘' ? 'closed' : (g2.gate_status === '警戒' ? 'warn' : 'open'));
+      document.getElementById('hudG2Val').textContent = g2 ? `${g2.spread_pp >= 0 ? '+' : ''}${g2.spread_pp.toFixed(2)} pp` : '—';
+      document.getElementById('hudG2Val').className = `tabular-nums text-base font-bold ${g2 && g2.spread_pp >= 0 ? 'text-sky-300' : 'text-rose-400'}`;
+      document.getElementById('hudG2Pct').textContent = g2 ? `P${g2.percentile.toFixed(0)}` : '';
+      document.getElementById('hudG2Date').textContent = g2 ? g2.date : '--';
+      document.getElementById('hudG2Badge').textContent = g2 ? g2.gate_status : '待更新';
+      document.getElementById('hudG2Badge').className = g2Level === 'closed'
+        ? 'rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-300'
+        : (g2Level === 'warn'
+          ? 'rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300'
+          : 'rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300');
+
+      const combined = document.getElementById('hudCombined');
+      const combinedText = document.getElementById('hudCombinedText');
+      const exposureHint = document.getElementById('hudExposureHint');
+      const combinedDot = document.getElementById('hudCombinedDot');
+
+      const g1Closed = g1St.level === 'closed';
+      const g1Warn = g1St.level === 'warn' || g1St.level === 'caution';
+      const g2Closed = g2Level === 'closed';
+      const g2Warn = g2Level === 'warn';
+
+      if (g1Closed || g2Closed || (g1Warn && g2Warn)) {
+        combined.className = 'flex items-center justify-between rounded-2xl border border-rose-500/40 bg-rose-500/15 px-4 py-3';
+        combinedText.className = 'mt-0.5 text-base font-extrabold text-rose-300';
+        combinedText.textContent = '雙閘保護';
+        exposureHint.textContent = '建議倉位上限：0%–20%（防守／現金為主）';
+        combinedDot.className = 'h-3.5 w-3.5 shrink-0 rounded-full bg-rose-400 shadow-lg';
+      } else if (g1Warn || g2Warn) {
+        combined.className = 'flex items-center justify-between rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3';
+        combinedText.className = 'mt-0.5 text-base font-extrabold text-amber-300';
+        combinedText.textContent = '單閘警戒';
+        exposureHint.textContent = '建議倉位上限：30%–50%（減倉觀望，停止追高）';
+        combinedDot.className = 'h-3.5 w-3.5 shrink-0 rounded-full bg-amber-400 shadow-lg';
+      } else {
+        combined.className = 'flex items-center justify-between rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3';
+        combinedText.className = 'mt-0.5 text-base font-extrabold text-emerald-300';
+        combinedText.textContent = '雙閘全開';
+        exposureHint.textContent = '建議倉位上限：100%（正常執行突破策略）';
+        combinedDot.className = 'h-3.5 w-3.5 shrink-0 rounded-full bg-emerald-400 shadow-lg';
+      }
+
+      // Sync pill & Meta box
+      const pill = document.getElementById('syncStatusPill');
+      const dot = document.getElementById('syncStatusDot');
+      const txt = document.getElementById('syncStatusText');
+      if (appMeta.mode === 'neon') {
+        pill.className = 'inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-300';
+        dot.className = 'h-2 w-2 rounded-full bg-emerald-400';
+        txt.textContent = 'Neon Live JSON';
+      } else if (appMeta.mode === 'uploaded') {
+        pill.className = 'inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-xs font-semibold text-sky-300';
+        dot.className = 'h-2 w-2 rounded-full bg-sky-400';
+        txt.textContent = '已載入本機檔案';
+      } else {
+        pill.className = 'inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold text-amber-300';
+        dot.className = 'h-2 w-2 rounded-full bg-amber-400';
+        txt.textContent = '離線基準快照';
+      }
+
+      document.getElementById('hudSyncTime').textContent = appMeta.generated_at ? `· 同步 ${formatSyncTime(appMeta.generated_at)}` : '';
+      document.getElementById('neonMetaBox').innerHTML = `
+        <div>模式：${escapeHtml(appMeta.source)}</div>
+        <div>匯出時間 (UTC)：${escapeHtml(appMeta.generated_at || 'N/A（離線模式）')}</div>
+        <div>第一道閘筆數：${g1Computed.length} 筆（最新 ${g1 ? g1.date : '--'}）</div>
+        <div>第二道閘筆數：${g2Computed.length} 筆（最新 ${g2 ? g2.date : '--'}）</div>
+      `;
+    }
+
+    // =========================================================================
+    // Unified Neon JSON Loader (fetch ./dashboard_data.json & file upload)
+    // =========================================================================
+    function applyUnifiedPayload(obj, modeLabel, modeKey) {
+      let updatedG1 = false;
+      let updatedG2 = false;
+
+      if (Array.isArray(obj.gate1) && obj.gate1.length) {
+        g1BaseRows = obj.gate1.map(r => ({
+          date: String(r.date).slice(0, 10),
+          time: r.time || 'EOD',
+          source: r.source || 'Neon EOD',
+          new_highs_52w: Number(r.new_highs_52w ?? r.newHighs ?? 0),
+          new_lows_52w: Number(r.new_lows_52w ?? r.newLows ?? 0),
+          total_sample: Number(r.total_sample ?? r.totalSample ?? 1),
+          mbg_ratio: Number(r.mbg_ratio ?? r.ratio ?? 0)
+        })).sort((a, b) => b.date.localeCompare(a.date));
+        updatedG1 = true;
+      }
+
+      const g2Arr = Array.isArray(obj.gate2) ? obj.gate2 : (Array.isArray(obj.readings) ? obj.readings : (Array.isArray(obj) ? obj : null));
+      if (g2Arr && g2Arr.length) {
+        g2BaseRows = g2Arr
+          .filter(r => r && r.date && !Number.isNaN(Number(r.spread_pp)))
+          .map(r => ({
+            date: String(r.date).slice(0, 10),
+            universe_count: r.universe_count != null ? Number(r.universe_count) : null,
+            top10_count: r.top10_count != null ? Number(r.top10_count) : null,
+            top10_median_1m: r.top10_median_1m != null ? Number(r.top10_median_1m) : null,
+            all_median_1m: r.all_median_1m != null ? Number(r.all_median_1m) : null,
+            spread_pp: Number(r.spread_pp)
+          }))
+          .sort((a, b) => a.date.localeCompare(b.date));
+        updatedG2 = true;
+      }
+
+      if (!updatedG1 && !updatedG2) {
+        throw new Error('JSON 內找不到有效的 gate1 或 gate2 數據');
+      }
+
+      appMeta = {
+        source: (obj.meta && obj.meta.source) || modeLabel,
+        generated_at: (obj.meta && obj.meta.generated_at) || new Date().toISOString(),
+        mode: modeKey
+      };
+
+      recomputeGate1();
+      recomputeGate2();
+    }
+
+    async function fetchNeonDashboardJson(silent = false) {
+      const btn = document.getElementById('btnRefreshData');
+      const icon = document.getElementById('refreshIcon');
+      const text = document.getElementById('refreshText');
+      btn.disabled = true;
+      text.textContent = '同步中…';
+      if (icon) icon.classList.add('animate-spin');
+
+      try {
+        if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+          const candidates = ['./dashboard_data.json', './data/dashboard_data.json'];
+          for (const url of candidates) {
+            try {
+              const resp = await fetch(`${url}?t=${Date.now()}`, { cache: 'no-store' });
+              if (!resp.ok) continue;
+              const obj = await resp.json();
+              applyUnifiedPayload(obj, 'Neon Postgres (dashboard_data.json)', 'neon');
+              if (!silent) {
+                const g1d = g1Computed[0]?.date || '--';
+                const g2d = g2Computed[g2Computed.length - 1]?.date || '--';
+                showToast(`已同步 Neon 最新數據（G1: ${g1d} ｜ G2: ${g2d}）`, 'success');
+              }
+              return true;
+            } catch (_) {}
+          }
+        }
+
+        // Fallback to embedded snapshot
+        recomputeGate1();
+        recomputeGate2();
+        if (!silent) {
+          showToast('未偵測到同目錄 dashboard_data.json，已載入離線基準快照', 'info');
+        }
+        return false;
+      } finally {
+        setTimeout(() => {
+          btn.disabled = false;
+          text.textContent = '更新數據';
+          if (icon) icon.classList.remove('animate-spin');
+        }, 300);
+      }
+    }
+
+    function handleUploadedFile(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const content = String(e.target.result || '');
+          if (file.name.toLowerCase().endsWith('.json')) {
+            const obj = JSON.parse(content);
+            applyUnifiedPayload(obj, `本機載入 (${file.name})`, 'uploaded');
+            showToast(`成功載入 ${file.name}（雙閘已更新）`, 'success');
+          } else {
+            // CSV for Gate 2
+            const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
+            const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+            const dIdx = headers.indexOf('date');
+            const sIdx = headers.indexOf('spread_pp');
+            if (dIdx === -1 || sIdx === -1) throw new Error('CSV 須包含 date 與 spread_pp 欄位');
+            const uIdx = headers.indexOf('universe_count');
+            const tIdx = headers.indexOf('top10_count');
+            const rows = [];
+            for (let i = 1; i < lines.length; i++) {
+              const cols = lines[i].split(',').map(c => c.trim());
+              const sp = Number(cols[sIdx]);
+              if (!cols[dIdx] || Number.isNaN(sp)) continue;
+              rows.push({
+                date: cols[dIdx],
+                universe_count: uIdx !== -1 ? Number(cols[uIdx]) || null : null,
+                top10_count: tIdx !== -1 ? Number(cols[tIdx]) || null : null,
+                spread_pp: sp
+              });
+            }
+            applyUnifiedPayload({ gate2: rows }, `本機 CSV (${file.name})`, 'uploaded');
+            showToast(`成功匯入 ${rows.length} 筆第二道閘 CSV 數據`, 'success');
+          }
+        } catch (err) {
+          showToast(`匯入失敗：${err.message}`, 'error');
+        }
+      };
+      reader.readAsText(file, 'utf-8');
+    }
+
+    // =========================================================================
+    // CSV Exports & UI Events
+    // =========================================================================
+    function downloadCsv(filename, lines) {
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function switchMainGate(gateNum) {
+      const p1 = document.getElementById('panelGate1');
+      const p2 = document.getElementById('panelGate2');
+      const n1 = document.getElementById('navGate1');
+      const n2 = document.getElementById('navGate2');
+      if (gateNum === 1) {
+        p1.classList.remove('hidden');
+        p2.classList.add('hidden');
+        n1.className = 'rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition';
+        n2.className = 'rounded-lg border border-transparent px-3.5 py-2 text-xs font-semibold text-slate-400 transition hover:bg-slate-800 hover:text-white';
+        if (g1Chart) g1Chart.resize();
+      } else {
+        p2.classList.remove('hidden');
+        p1.classList.add('hidden');
+        n2.className = 'rounded-lg border border-sky-500/40 bg-sky-600/20 px-3.5 py-2 text-xs font-semibold text-sky-300 transition';
+        n1.className = 'rounded-lg border border-transparent px-3.5 py-2 text-xs font-semibold text-slate-400 transition hover:bg-slate-800 hover:text-white';
+        renderGate2();
+      }
+    }
+
+    // Bind Navigation
+    document.getElementById('navGate1').addEventListener('click', () => switchMainGate(1));
+    document.getElementById('navGate2').addEventListener('click', () => switchMainGate(2));
+    document.getElementById('hudGate1Btn').addEventListener('click', () => switchMainGate(1));
+    document.getElementById('hudGate2Btn').addEventListener('click', () => switchMainGate(2));
+
+    // Gate 1 sub-tabs
+    const tabHistory = document.getElementById('tabHistory');
+    const tabRules = document.getElementById('tabRules');
+    tabHistory.addEventListener('click', () => {
+      tabHistory.className = 'rounded-lg bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-white';
+      tabRules.className = 'rounded-lg px-3.5 py-1.5 text-xs font-semibold text-slate-400 hover:bg-slate-800/60 hover:text-white';
+      document.getElementById('historyView').classList.remove('hidden');
+      document.getElementById('rulesView').classList.add('hidden');
+    });
+    tabRules.addEventListener('click', () => {
+      tabRules.className = 'rounded-lg bg-slate-800 px-3.5 py-1.5 text-xs font-semibold text-white';
+      tabHistory.className = 'rounded-lg px-3.5 py-1.5 text-xs font-semibold text-slate-400 hover:bg-slate-800/60 hover:text-white';
+      document.getElementById('rulesView').classList.remove('hidden');
+      document.getElementById('historyView').classList.add('hidden');
+    });
+
+    // Manual override modal
+    const manualModal = document.getElementById('manualModal');
+    const manualHighs = document.getElementById('manualHighs');
+    const manualLows = document.getElementById('manualLows');
+    const manualSample = document.getElementById('manualSample');
+    const previewRatio = document.getElementById('previewRatio');
+
+    function updateG1Preview() {
+      const h = Number(manualHighs.value), l = Number(manualLows.value), t = Number(manualSample.value);
+      if (manualHighs.value === '' || manualLows.value === '' || !t || t <= 0) {
+        previewRatio.textContent = '—';
+        return;
+      }
+      const r = ((h - l) / t) * 100;
+      const st = getG1StatusObj(r, g1Computed[0]?.mbg_ratio ?? null);
+      previewRatio.textContent = `${r.toFixed(2)}%（${st.text}）`;
+      previewRatio.style.color = st.color;
+    }
+    manualHighs.addEventListener('input', updateG1Preview);
+    manualLows.addEventListener('input', updateG1Preview);
+    manualSample.addEventListener('input', updateG1Preview);
+
+    document.getElementById('btnManualModal').addEventListener('click', () => {
+      document.getElementById('manualDate').value = new Date().toISOString().slice(0, 10);
+      updateG1Preview();
+      manualModal.classList.remove('hidden');
+      manualModal.classList.add('flex');
+    });
+    const closeManual = () => { manualModal.classList.add('hidden'); manualModal.classList.remove('flex'); };
+    document.getElementById('btnManualClose').addEventListener('click', closeManual);
+    document.getElementById('btnManualCancel').addEventListener('click', closeManual);
+
+    document.getElementById('manualForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const date = document.getElementById('manualDate').value;
+      const highs = Math.max(0, Number(manualHighs.value) || 0);
+      const lows = Math.max(0, Number(manualLows.value) || 0);
+      const total = Number(manualSample.value);
+      if (!total || total <= 0) return;
+      const ratio = Number((((highs - lows) / total) * 100).toFixed(2));
+      const overrides = loadJSON(LOCAL_MANUAL_KEY, []).filter(x => x.date !== date);
+      overrides.push({
+        date,
+        time: new Date().toLocaleTimeString('zh-HK', { hour12: false }),
+        source: '手動補錄(除ETF)',
+        new_highs_52w: highs,
+        new_lows_52w: lows,
+        total_sample: total,
+        mbg_ratio: ratio
+      });
+      saveJSON(LOCAL_MANUAL_KEY, overrides);
+      recomputeGate1();
+      updateDualGateHUD();
+      closeManual();
+      showToast(`已暫存 ${date} 手動補錄（MBG: ${ratio.toFixed(2)}%）`, 'success');
+    });
+
+    document.getElementById('btnClearLocal').addEventListener('click', () => {
+      localStorage.removeItem(LOCAL_MANUAL_KEY);
+      recomputeGate1();
+      updateDualGateHUD();
+      showToast('已清除所有瀏覽器手動補錄，恢復 Neon / 基準數據', 'info');
+    });
+
+    document.getElementById('btnExportCsv').addEventListener('click', () => {
+      const lines = ['date,source,new_52w_highs,new_52w_lows,sample_size,mbg_ratio_pct,mbg_5d_ma,status'];
+      g1Computed.forEach(r => lines.push([r.date, r.source, r.new_highs_52w, r.new_lows_52w, r.total_sample, r.mbg_ratio, r.mbg_5d_ma, r.statusObj.text].join(',')));
+      downloadCsv(`gate1-neon-${new Date().toISOString().slice(0, 10)}.csv`, lines);
+      showToast('已匯出第一道閘 CSV', 'success');
+    });
+
+    document.getElementById('g2BtnExportCsv').addEventListener('click', () => {
+      const lines = ['date,universe_count,top10_count,spread_pp,rolling_p05_pp,percentile,gate_status'];
+      g2Computed.forEach(r => lines.push([r.date, r.universe_count ?? '', r.top10_count ?? '', r.spread_pp, r.rolling_p05_pp, r.percentile, r.gate_status].join(',')));
+      downloadCsv(`gate2-neon-${new Date().toISOString().slice(0, 10)}.csv`, lines);
+      showToast('已匯出第二道閘 CSV', 'success');
+    });
+
+    // File inputs & Drag-Drop
+    document.getElementById('unifiedJsonInput').addEventListener('change', (e) => { handleUploadedFile(e.target.files[0]); e.target.value = ''; });
+    document.getElementById('g2FileInput').addEventListener('change', (e) => { handleUploadedFile(e.target.files[0]); e.target.value = ''; });
+    document.getElementById('btnRefreshData').addEventListener('click', () => fetchNeonDashboardJson(false));
+
+    document.getElementById('g2TailSlider').addEventListener('input', recomputeGate2);
+    document.getElementById('g2WindowSelect').addEventListener('change', recomputeGate2);
+    document.getElementById('g2OnlyAlertToggle').addEventListener('change', renderG2Table);
+    document.getElementById('g2CalcTop').addEventListener('input', updateG2Calculator);
+    document.getElementById('g2CalcAll').addEventListener('input', updateG2Calculator);
+    document.getElementById('g2BtnCopyCmd').addEventListener('click', () => copyText(document.getElementById('g2CmdSnippet').textContent));
+
+    document.querySelectorAll('.g2-range-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.g2-range-btn').forEach(b => b.classList.remove('range-active'));
+        btn.classList.add('range-active');
+        g2ChartRange = Number(btn.getAttribute('data-g2-range'));
+        renderGate2();
+      });
+    });
+
+    const g2Dz = document.getElementById('g2DropZone');
+    g2Dz.addEventListener('dragover', (e) => { e.preventDefault(); g2Dz.classList.add('drop-active'); });
+    g2Dz.addEventListener('dragleave', () => g2Dz.classList.remove('drop-active'));
+    g2Dz.addEventListener('drop', (e) => {
+      e.preventDefault();
+      g2Dz.classList.remove('drop-active');
+      if (e.dataTransfer.files && e.dataTransfer.files.length) handleUploadedFile(e.dataTransfer.files[0]);
+    });
+
+    // Init
+    window.addEventListener('DOMContentLoaded', () => {
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        window.lucide.createIcons();
+      }
+      fetchNeonDashboardJson(true);
+    });
+  </script>
+</body>
+</html>
