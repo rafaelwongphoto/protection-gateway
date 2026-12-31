@@ -83,7 +83,7 @@ def init_db(conn: psycopg.Connection):
 
 
 # =============================================================================
-# 共用 HTTP 請求（內建 429 速率限制與逾時自動重試）
+# 共用 HTTP 請求（內建 429 速率限制、403 容錯與逾時自動重試）
 # =============================================================================
 def polygon_get(url: str, params: dict, max_retries: int = 5) -> dict:
     for attempt in range(1, max_retries + 1):
@@ -95,7 +95,6 @@ def polygon_get(url: str, params: dict, max_retries: int = 5) -> dict:
                 time.sleep(wait_sec)
                 continue
             if resp.status_code == 403:
-                # 免費版對尚未開放的當日 EOD 有時會回傳 403，改回空結果讓流程繼續處理其他日期
                 print(f"  Polygon 回傳 403（該日期可能尚未開放免費 EOD 數據），略過此日。")
                 return {"results": []}
             resp.raise_for_status()
@@ -221,9 +220,9 @@ def fetch_and_store_grouped_daily(conn: psycopg.Connection, target_date: str, cs
 
 
 # =============================================================================
-# 4. 清理超過 400 曆日的舊日線（維持 Neon 免費版容量在限額內）
+# 4. 清理超過 440 曆日的舊日線（保留足夠日數供 1 個月滯後 12M RS 計算）
 # =============================================================================
-def prune_old_bars(conn: psycopg.Connection, keep_calendar_days: int = 400):
+def prune_old_bars(conn: psycopg.Connection, keep_calendar_days: int = 440):
     cutoff = (today_et() - timedelta(days=keep_calendar_days)).isoformat()
     with conn.cursor() as cur:
         cur.execute("DELETE FROM daily_bars WHERE trade_date < %s;", (cutoff,))
@@ -231,10 +230,10 @@ def prune_old_bars(conn: psycopg.Connection, keep_calendar_days: int = 400):
 
 
 # =============================================================================
-# 5. 一次過計算第一道閘 (MBG Ratio) 與第二道閘 (RS Spread)
+# 5. 一次過計算第一道閘 (MBG Ratio) 與第二道閘 (Lagged RS Spread)
 # =============================================================================
 def calculate_and_save_gates(conn: psycopg.Connection, target_date: str):
-    print(f"正在從 Neon 讀取近 260 個交易日數據以計算 {target_date} 雙閘...")
+    print(f"正在從 Neon 讀取近 285 個交易日數據以計算 {target_date} 雙閘...")
 
     with conn.cursor() as cur:
         cur.execute("""
@@ -242,7 +241,7 @@ def calculate_and_save_gates(conn: psycopg.Connection, target_date: str):
             FROM daily_bars
             WHERE trade_date <= %s
             ORDER BY trade_date DESC
-            LIMIT 260;
+            LIMIT 285;
         """, (target_date,))
         dates = [row[0] for row in cur.fetchall()]
 
@@ -269,7 +268,9 @@ def calculate_and_save_gates(conn: psycopg.Connection, target_date: str):
     df["volume"] = df["volume"].astype(float)
     df["dollar_vol"] = df["close"] * df["volume"]
 
+    # -------------------------------------------------------------------------
     # 第一道閘：52 週新高 / 新低（全美股普通股，除 ETF）
+    # -------------------------------------------------------------------------
     last_252_dates = sorted(dates)[:252] if len(dates) <= 252 else sorted(dates)[-252:]
     df_52w = df[df["trade_date"].isin(last_252_dates)]
 
@@ -284,31 +285,40 @@ def calculate_and_save_gates(conn: psycopg.Connection, target_date: str):
 
     print(f"[第一道閘] {target_date} | 新高: {new_highs} | 新低: {new_lows} | 樣本: {total_sample} | MBG: {mbg_ratio:.2f}%")
 
-    # 第二道閘：強勢股相對表現
+    # -------------------------------------------------------------------------
+    # 第二道閘：1 個月滯後 RS（Lagged RS，徹底消除時間重疊偏差）
+    # 邏輯：站在 t-21 交易日（1 個月前）計算 3M/6M/9M/12M RS 並鎖定前 10% 名單，
+    #       再用今日 (t) 收市價計算這批強勢股 vs 全部流動股的 1 個月實際回報中位數差距。
+    # -------------------------------------------------------------------------
     close_piv = df.pivot(index="trade_date", columns="symbol", values="close").sort_index()
     dvol_piv = df.pivot(index="trade_date", columns="symbol", values="dollar_vol").sort_index()
 
-    if len(close_piv) < 252:
-        print(f"警告：資料庫目前僅有 {len(close_piv)} 個交易日（需滿 252 日才可計算第二道閘），僅寫入第一道閘。")
+    if len(close_piv) < 274:
+        print(f"警告：資料庫目前僅有 {len(close_piv)} 個交易日（Lagged RS 需滿 274 日），僅寫入第一道閘。")
         g2_result = None
     else:
-        valid_counts = close_piv.iloc[-252:].notna().sum()
-        cond_age = valid_counts >= 250
-        cond_price = close_piv.iloc[-1] >= 5.0
-        cond_liq = dvol_piv.iloc[-50:].median() >= 5_000_000
+        # 篩選條件同樣站在 1 個月前 (t-21)，避免前視偏差
+        valid_counts_lag = close_piv.iloc[-274:-21].notna().sum()
+        cond_age = valid_counts_lag >= 250
+        cond_price = close_piv.iloc[-22] >= 5.0
+        cond_liq = dvol_piv.iloc[-71:-21].median() >= 5_000_000
+        cond_alive_today = close_piv.iloc[-1].notna()
 
-        eligible_syms = close_piv.columns[cond_age & cond_price & cond_liq]
+        eligible_syms = close_piv.columns[cond_age & cond_price & cond_liq & cond_alive_today]
         sub_close = close_piv[eligible_syms]
 
+        # 過去 1 個月實際回報（由 t-21 持有至今日 t）
         ret_1m = (sub_close.iloc[-1] / sub_close.iloc[-22] - 1.0) * 100.0
-        ret_3m = (sub_close.iloc[-1] / sub_close.iloc[-64] - 1.0) * 100.0
-        ret_6m = (sub_close.iloc[-1] / sub_close.iloc[-127] - 1.0) * 100.0
-        ret_9m = (sub_close.iloc[-1] / sub_close.iloc[-190] - 1.0) * 100.0
-        ret_12m = (sub_close.iloc[-1] / sub_close.iloc[-252] - 1.0) * 100.0
+
+        # 站在 1 個月前 (t-21) 的 3M / 6M / 9M / 12M 動能
+        ret_3m_lag = (sub_close.iloc[-22] / sub_close.iloc[-85] - 1.0) * 100.0
+        ret_6m_lag = (sub_close.iloc[-22] / sub_close.iloc[-148] - 1.0) * 100.0
+        ret_9m_lag = (sub_close.iloc[-22] / sub_close.iloc[-211] - 1.0) * 100.0
+        ret_12m_lag = (sub_close.iloc[-22] / sub_close.iloc[-274] - 1.0) * 100.0
 
         rs_df = pd.DataFrame({
             "ret_1m": ret_1m,
-            "rs_score": 0.40 * ret_3m + 0.20 * ret_6m + 0.20 * ret_9m + 0.20 * ret_12m
+            "rs_score": 0.40 * ret_3m_lag + 0.20 * ret_6m_lag + 0.20 * ret_9m_lag + 0.20 * ret_12m_lag
         }).dropna()
 
         universe_count = len(rs_df)
@@ -329,7 +339,7 @@ def calculate_and_save_gates(conn: psycopg.Connection, target_date: str):
             spread_pp,
         )
         print(
-            f"[第二道閘] {target_date} | 股票池: {universe_count} | 前10%: {top10_count} | "
+            f"[第二道閘 Lagged RS] {target_date} | 股票池: {universe_count} | 前10%: {top10_count} | "
             f"Top10 1M: {top10_med_1m:.2f}% | 全部: {all_med_1m:.2f}% | Spread: {spread_pp:+.2f} pp"
         )
 
@@ -365,9 +375,9 @@ def main():
 
     et_today_str = today_et().isoformat()
 
-    parser = argparse.ArgumentParser(description="Polygon.io -> Neon 雙閘自動同步腳本（美東時區 + 自動補漏）")
+    parser = argparse.ArgumentParser(description="Polygon.io -> Neon 雙閘自動同步腳本（Lagged RS + 美東時區 + 自動補漏）")
     parser.add_argument("--date", type=str, default=et_today_str, help="指定美東日期 YYYY-MM-DD（預設美東今日）")
-    parser.add_argument("--backfill-days", type=int, default=0, help="補齊過去 N 個曆日（首次建議 370）")
+    parser.add_argument("--backfill-days", type=int, default=0, help="補齊過去 N 個曆日（Lagged RS 會自動確保至少 420 曆日）")
     parser.add_argument("--catchup-days", type=int, default=7, help="每日模式自動檢查並補齊過去 N 個曆日缺漏（預設 7）")
     parser.add_argument("--refresh-tickers", action="store_true", help="強制重新同步 Polygon 普通股清單")
     parser.add_argument("--sleep", type=float, default=12.5, help="每次 API 請求間隔秒數（Polygon 免費版預設 12.5）")
@@ -383,8 +393,10 @@ def main():
         end_dt = datetime.strptime(args.date, "%Y-%m-%d").date()
 
         if args.backfill_days > 0:
+            # 確保至少補齊 420 曆日（約 285+ 交易日），滿足 Lagged RS 所需 274 交易日
+            effective_days = max(args.backfill_days, 420)
             existing_dates = get_existing_bar_dates(conn)
-            start_dt = end_dt - timedelta(days=args.backfill_days)
+            start_dt = end_dt - timedelta(days=effective_days)
             cur_dt = start_dt
             print(f"開始補齊 {start_dt} 至 {end_dt} 的日線數據（已存在 {len(existing_dates)} 個交易日將自動跳過）...")
             while cur_dt <= end_dt:
@@ -399,9 +411,21 @@ def main():
                         if args.sleep > 0:
                             time.sleep(args.sleep)
                 cur_dt += timedelta(days=1)
-            calculate_and_save_gates(conn, args.date)
+
+            # 補齊後自動以 Lagged RS 重算最近 5 個交易日（覆蓋 Dec 28–30 舊數值）
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT DISTINCT trade_date::TEXT
+                    FROM daily_bars
+                    WHERE trade_date <= %s
+                    ORDER BY trade_date DESC
+                    LIMIT 5;
+                """, (args.date,))
+                recent_dates = sorted([row[0] for row in cur.fetchall()])
+            print(f"開始以 Lagged RS 公式重算最近 {len(recent_dates)} 個交易日：{recent_dates}")
+            for d_str in recent_dates:
+                calculate_and_save_gates(conn, d_str)
         else:
-            # 每日自動同步 + 自動檢查近 7 日缺漏（徹底解決 UTC 時差、假期或 Polygon EOD 延遲問題）
             existing_bar_dates = get_existing_bar_dates(conn)
             existing_gate_dates = get_existing_gate_dates(conn)
             start_dt = end_dt - timedelta(days=args.catchup_days)
@@ -425,7 +449,6 @@ def main():
                         else:
                             print(f"  {d_str}: 無交易數據（美股假期或尚未開放免費 EOD）")
                     elif d_str not in existing_gate_dates:
-                        # 日線已在 Neon，但雙閘尚未計算過
                         dates_to_calc.append(d_str)
                 cur_dt += timedelta(days=1)
 
@@ -435,7 +458,7 @@ def main():
                 for d_str in sorted(set(dates_to_calc)):
                     calculate_and_save_gates(conn, d_str)
 
-            prune_old_bars(conn, keep_calendar_days=400)
+            prune_old_bars(conn, keep_calendar_days=440)
 
 
 if __name__ == "__main__":
