@@ -3,6 +3,7 @@ import sys
 import time
 import argparse
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import requests
 import numpy as np
@@ -15,10 +16,16 @@ load_dotenv()
 POLYGON_API_KEY = os.getenv("POLYGON_API_KEY")
 NEON_DATABASE_URL = os.getenv("NEON_DATABASE_URL")
 POLYGON_BASE = "https://api.polygon.io"
+US_ET = ZoneInfo("America/New_York")
+
+
+def today_et() -> date:
+    """以美東時間 (America/New_York) 取得今日日期，避免 GitHub Actions UTC 時差導致抓錯明日日期。"""
+    return datetime.now(US_ET).date()
 
 
 # =============================================================================
-# 1. 初始化與自動升級 Neon 資料表（改用 DOUBLE PRECISION 徹底避免價格溢位）
+# 1. 初始化與自動升級 Neon 資料表（DOUBLE PRECISION 避免極端合股還原價溢位）
 # =============================================================================
 def init_db(conn: psycopg.Connection):
     with conn.cursor() as cur:
@@ -44,7 +51,6 @@ def init_db(conn: psycopg.Connection):
             CREATE INDEX IF NOT EXISTS idx_daily_bars_symbol_date
                 ON daily_bars (symbol, trade_date DESC);
 
-            -- 自動將舊版 NUMERIC(12, 4) 升級為 DOUBLE PRECISION，避免極端合股還原價溢位
             ALTER TABLE daily_bars
                 ALTER COLUMN open TYPE DOUBLE PRECISION,
                 ALTER COLUMN high TYPE DOUBLE PRECISION,
@@ -88,6 +94,10 @@ def polygon_get(url: str, params: dict, max_retries: int = 5) -> dict:
                 print(f"  觸發 Polygon 速率限制 (429)，等待 {wait_sec} 秒後重試（第 {attempt}/{max_retries} 次）...")
                 time.sleep(wait_sec)
                 continue
+            if resp.status_code == 403:
+                # 免費版對尚未開放的當日 EOD 有時會回傳 403，改回空結果讓流程繼續處理其他日期
+                print(f"  Polygon 回傳 403（該日期可能尚未開放免費 EOD 數據），略過此日。")
+                return {"results": []}
             resp.raise_for_status()
             return resp.json()
         except requests.RequestException as e:
@@ -155,6 +165,16 @@ def get_existing_bar_dates(conn: psycopg.Connection) -> set:
         return {row[0] for row in cur.fetchall()}
 
 
+def get_existing_gate_dates(conn: psycopg.Connection) -> set:
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT g1.trade_date::TEXT
+            FROM gate1_breadth g1
+            INNER JOIN gate2_rs_readings g2 ON g1.trade_date = g2.trade_date;
+        """)
+        return {row[0] for row in cur.fetchall()}
+
+
 # =============================================================================
 # 3. 抓取單日全市場 Grouped Daily Bars 並寫入 Neon
 # =============================================================================
@@ -204,7 +224,7 @@ def fetch_and_store_grouped_daily(conn: psycopg.Connection, target_date: str, cs
 # 4. 清理超過 400 曆日的舊日線（維持 Neon 免費版容量在限額內）
 # =============================================================================
 def prune_old_bars(conn: psycopg.Connection, keep_calendar_days: int = 400):
-    cutoff = (date.today() - timedelta(days=keep_calendar_days)).isoformat()
+    cutoff = (today_et() - timedelta(days=keep_calendar_days)).isoformat()
     with conn.cursor() as cur:
         cur.execute("DELETE FROM daily_bars WHERE trade_date < %s;", (cutoff,))
     conn.commit()
@@ -343,11 +363,14 @@ def main():
     if not POLYGON_API_KEY or not NEON_DATABASE_URL:
         raise RuntimeError("請先設定環境變數 POLYGON_API_KEY 與 NEON_DATABASE_URL")
 
-    parser = argparse.ArgumentParser(description="Polygon.io -> Neon 雙閘自動同步腳本")
-    parser.add_argument("--date", type=str, default=date.today().isoformat(), help="指定日期 YYYY-MM-DD（預設今日）")
-    parser.add_argument("--backfill-days", type=int, default=0, help="首次執行補齊過去 N 個曆日（建議 370）")
+    et_today_str = today_et().isoformat()
+
+    parser = argparse.ArgumentParser(description="Polygon.io -> Neon 雙閘自動同步腳本（美東時區 + 自動補漏）")
+    parser.add_argument("--date", type=str, default=et_today_str, help="指定美東日期 YYYY-MM-DD（預設美東今日）")
+    parser.add_argument("--backfill-days", type=int, default=0, help="補齊過去 N 個曆日（首次建議 370）")
+    parser.add_argument("--catchup-days", type=int, default=7, help="每日模式自動檢查並補齊過去 N 個曆日缺漏（預設 7）")
     parser.add_argument("--refresh-tickers", action="store_true", help="強制重新同步 Polygon 普通股清單")
-    parser.add_argument("--sleep", type=float, default=0.0, help="每次 API 請求間隔秒數（Polygon 免費版設 12.5）")
+    parser.add_argument("--sleep", type=float, default=12.5, help="每次 API 請求間隔秒數（Polygon 免費版預設 12.5）")
     args = parser.parse_args()
 
     with psycopg.connect(NEON_DATABASE_URL) as conn:
@@ -357,9 +380,10 @@ def main():
         if args.refresh_tickers or not cs_symbols:
             cs_symbols = sync_common_stocks(conn, rate_limit_sleep=args.sleep)
 
+        end_dt = datetime.strptime(args.date, "%Y-%m-%d").date()
+
         if args.backfill_days > 0:
             existing_dates = get_existing_bar_dates(conn)
-            end_dt = datetime.strptime(args.date, "%Y-%m-%d").date()
             start_dt = end_dt - timedelta(days=args.backfill_days)
             cur_dt = start_dt
             print(f"開始補齊 {start_dt} 至 {end_dt} 的日線數據（已存在 {len(existing_dates)} 個交易日將自動跳過）...")
@@ -377,12 +401,40 @@ def main():
                 cur_dt += timedelta(days=1)
             calculate_and_save_gates(conn, args.date)
         else:
-            count = fetch_and_store_grouped_daily(conn, args.date, cs_symbols)
-            if count == 0:
-                print(f"{args.date} 無交易數據（可能為美股假期或尚未收市）。")
-                sys.exit(0)
-            print(f"{args.date}: 已寫入 {count:,} 隻普通股日線。")
-            calculate_and_save_gates(conn, args.date)
+            # 每日自動同步 + 自動檢查近 7 日缺漏（徹底解決 UTC 時差、假期或 Polygon EOD 延遲問題）
+            existing_bar_dates = get_existing_bar_dates(conn)
+            existing_gate_dates = get_existing_gate_dates(conn)
+            start_dt = end_dt - timedelta(days=args.catchup_days)
+            cur_dt = start_dt
+            dates_to_calc = []
+            api_calls = 0
+
+            print(f"美東今日：{et_today_str}｜自動檢查並補齊 {start_dt} 至 {end_dt} 的交易日數據...")
+            while cur_dt <= end_dt:
+                if cur_dt.weekday() < 5:
+                    d_str = cur_dt.isoformat()
+                    if d_str not in existing_bar_dates:
+                        if api_calls > 0 and args.sleep > 0:
+                            time.sleep(args.sleep)
+                        count = fetch_and_store_grouped_daily(conn, d_str, cs_symbols)
+                        api_calls += 1
+                        if count > 0:
+                            print(f"  {d_str}: 已寫入 {count:,} 隻普通股日線")
+                            existing_bar_dates.add(d_str)
+                            dates_to_calc.append(d_str)
+                        else:
+                            print(f"  {d_str}: 無交易數據（美股假期或尚未開放免費 EOD）")
+                    elif d_str not in existing_gate_dates:
+                        # 日線已在 Neon，但雙閘尚未計算過
+                        dates_to_calc.append(d_str)
+                cur_dt += timedelta(days=1)
+
+            if not dates_to_calc:
+                print("近 7 日所有已開放交易日均已是最新狀態。")
+            else:
+                for d_str in sorted(set(dates_to_calc)):
+                    calculate_and_save_gates(conn, d_str)
+
             prune_old_bars(conn, keep_calendar_days=400)
 
 
